@@ -249,6 +249,9 @@
   /* While a remembered screen refreshes, only actions wait; browsing stays free */
   #app.stale .btn, #app.stale input, #app.stale select, #app.stale textarea { pointer-events: none; opacity: .7; }
 
+  .promises .row { justify-content: flex-start; align-items: flex-start; gap: 14px; }
+  .pn { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 600 14px var(--display);
+    color: #15110A; background: linear-gradient(180deg, var(--gold-2), var(--gold) 55%, var(--gold-deep)); margin-top: 2px; }
   .bday { display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; }
   .hint { color: var(--muted); font-size: 14px; margin: 8px 4px 0; }
   /* Screen titles: the first heading on a screen is a large title */
@@ -612,7 +615,7 @@ function showHome() {
     S.todo = h.todo;
     var todo = h.todo.map(function (t, i) {
       var pill = t.kind === 'birthday' ? '<span class="pill gold">🎂 Today</span>' : t.kind === 'message' ? '<span class="pill gold">WhatsApp</span>' : t.kind === 'measure' ? '<span class="pill gold">Measure</span>' :
-        t.kind === 'unmatched' ? '<span class="pill red">Match</span>' : t.urgent ? '<span class="pill red">Late fee</span>' : '<span class="pill">Open</span>';
+        t.kind === 'unmatched' ? '<span class="pill red">Match</span>' : t.urgent ? '<span class="pill red">' + (/^Late:/.test(t.title) ? 'Late' : 'Late fee') + '</span>' : '<span class="pill">Open</span>';
       return '<div class="row tap" onclick="doTodo(' + i + ')"><div>' + esc(t.title) +
         '<div class="sub">' + esc(t.who) + (t.order_no ? ' &middot; ' + esc(t.order_no) : '') + '</div></div>' + pill + '</div>';
     }).join('');
@@ -1033,6 +1036,7 @@ function showOrder(no, offerQuote) {
       (o.stage === 'Quoted' && o.paid < o.deposit_due ? msgBtn('deposit_reminder', 'Deposit reminder') : '') +
       (r.payments.some(function (p) { return p.status !== 'reversed'; }) ? msgBtn('receipt', 'Receipt for last payment') : '') +
       (o.next_fitting ? msgBtn('fitting', 'Fitting reminder (' + fmtDate(o.next_fitting) + ')') : '') +
+      (o.stage !== 'Ready for collection' && o.stage !== 'Collected' && o.stage !== 'Cancelled' && o.stage !== 'Quoted' ? msgBtn('delay', 'New ready date (' + fmtDate(o.due_date) + ')') : '') +
       msgBtn('ready', 'Ready for collection') +
       (o.ready_date && o.balance > 0 ? msgBtn('balance_reminder', 'Balance reminder (' + kes(o.balance) + ')') : '') +
       (o.late_fee ? msgBtn('late_fee', 'Late fee notice') : '') +
@@ -1382,9 +1386,31 @@ function jobNext(i) {
 function showMore() {
   app('<main><h2 style="margin-left:4px">More</h2><div class="list">' +
     '<div class="row"><div>Signed in as<div class="sub">' + esc(S.user.name) + ' &middot; ' + esc(S.user.role) + '</div></div></div>' +
+    '<div class="row tap" onclick="showPromises()"><div>Our six promises<div class="sub">What every client can expect. Share it on WhatsApp</div></div></div>' +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 4.1 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 4.5 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
+}
+
+/* ---------- our six promises ---------- */
+var PROMISES_URL = 'https://houseofnemaks.github.io/hub/promises.html';
+var PROMISES = [
+  ['A price before we cut.', 'Written down and sent to you on WhatsApp or official email, so you have it.'],
+  ['A date we keep.', 'If something will be late, you hear it from us first, with a new date, never by silence.'],
+  ['Fittings until it fits.', 'Up to three included in the price.'],
+  ['Free adjustments for 90 days.', 'Bodies change. So can the dress.'],
+  ['Repairs for as long as you own it.', 'A seam that opens, a button that goes: bring it back. Free on anything we made.'],
+  ['Your measurements, kept.', 'Private, on your own card. Never shared. The next piece starts there.']
+];
+function showPromises() {
+  var share = 'Our six promises to you, from House of Nemak\u2019s: ' + PROMISES_URL;
+  sheet('<h3 class="sheet-title">Six promises.</h3><p class="sheet-text">If we break one, show us this page.</p>' +
+    '<div class="list promises">' + PROMISES.map(function (p, i) {
+      return '<div class="row"><span class="pn">' + (i + 1) + '</span><div><b>' + esc(p[0]) + '</b><div class="sub">' + esc(p[1]) + '</div></div></div>';
+    }).join('') + '</div>' +
+    '<a class="btn" style="text-align:center;text-decoration:none" target="_blank" href="https://wa.me/?text=' + encodeURIComponent(share) + '">Share on WhatsApp</a>' +
+    '<a class="btn ghost" style="text-align:center;text-decoration:none" target="_blank" href="' + PROMISES_URL + '">Open the page</a>' +
+    '<button class="btn plain" onclick="closeSheet()">Close</button>');
 }
 
 /* ---------- start ---------- */
