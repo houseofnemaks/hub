@@ -3,13 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0A0A0A">
+<meta name="theme-color" content="#0B0B0B">
 <title>Nemak's Hub</title>
+<meta name="description" content="House of Nemak's: clients, measurements, orders, payments and documents in one app.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Nemak's Hub">
+<meta name="application-name" content="Nemak's Hub">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -393,6 +396,30 @@
     .dv-fit { width: auto !important; height: auto !important; }
     .doc { position: static; box-shadow: none; transform: none !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   }
+
+  /* ---------- install as an app ---------- */
+  .install-card { display: flex; gap: 12px; align-items: center; margin: 0 0 14px; padding: 12px 12px 12px 14px; background: linear-gradient(135deg, rgba(205,164,96,.18), rgba(205,164,96,.06)); border: 1px solid rgba(205,164,96,.45); border-radius: var(--radius); }
+  .install-card img { width: 44px; height: 44px; border-radius: 10px; flex: none; }
+  .install-card .t { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; }
+  .install-card .t .sub { font-weight: 400; margin-top: 2px; }
+  .install-card .go { flex: none; padding: 9px 14px; border-radius: 99px; border: 0; background: var(--gold); color: #111; font: inherit; font-weight: 600; font-size: 14px; min-height: 36px; }
+  .install-card .x { flex: none; width: 32px; height: 32px; border: 0; background: transparent; color: var(--muted); font-size: 20px; line-height: 1; padding: 0; }
+  .login-install svg { width: 20px; height: 20px; }
+  .login-install { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 14px; padding: 12px; background: transparent; border: 1px dashed rgba(205,164,96,.55); border-radius: 12px; color: var(--gold); font: inherit; font-size: 15px; }
+  .inst-hero { display: flex; gap: 14px; align-items: center; margin: 6px 2px 14px; }
+  .inst-hero img { width: 64px; height: 64px; border-radius: 15px; box-shadow: 0 6px 18px rgba(0,0,0,.45); flex: none; }
+  .inst-hero b { font-size: 20px; display: block; }
+  .inst-steps { counter-reset: st; }
+  .inst-steps .row { gap: 12px; align-items: center; }
+  .inst-steps .n { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--gold-soft); color: var(--gold); font-weight: 600; font-size: 14px; display: grid; place-items: center; }
+  .inst-steps .ico { flex: none; width: 34px; height: 34px; border-radius: 8px; background: var(--card-2); display: grid; place-items: center; color: #4A90F5; }
+  .inst-steps .ico svg { width: 20px; height: 20px; }
+  .inst-note { color: var(--muted); font-size: 13px; margin: 10px 4px 0; line-height: 1.45; }
+  .inst-qr { display: grid; place-items: center; margin: 8px 0 4px; }
+  .inst-qr > div { background: #fff; padding: 10px; border-radius: 12px; }
+  .inst-pointer { position: fixed; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; color: var(--gold); font-size: 13px; font-weight: 600; text-align: center; pointer-events: none; animation: bob 1.2s ease-in-out infinite; }
+  @keyframes bob { 0%,100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, 6px); } }
+  @media (prefers-reduced-motion: reduce) { .inst-pointer { animation: none; } }
 </style>
 </head>
 <body>
@@ -696,6 +723,7 @@ function showLogin() {
     '<label for="lg-id">Phone or email</label><input id="lg-id" autocomplete="username" inputmode="email" placeholder="0712 345 678">' +
     '<label for="lg-pin">PIN</label><input id="lg-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" placeholder="4 to 8 digits">' +
     '<button class="btn" id="lg-btn" onclick="doLogin()">Sign in</button>' +
+    (installWanted() ? '<button class="login-install" onclick="installApp()">' + I_PLUS + ' Get the app on this phone</button>' : '') +
     '</div>');
   var last = store.get('nh_login');
   if (last) $('lg-id').value = last;
@@ -735,7 +763,7 @@ function showHome() {
     }).join('');
     if (h.noConsent) todo += '<div class="row"><div>' + h.noConsent + ' client(s) without consent recorded<div class="sub">Edit the client and tick consent</div></div></div>';
     if (!todo) todo = '<div class="empty">Nothing waiting. Add a client or an order with the + button.</div>';
-    app(top + '<main>' +
+    app(top + '<main>' + installCard() +
       '<div class="cards">' +
       '<div class="card tap" onclick="go(\'orders\',\'week\')"><div class="sub">Due in 7 days</div><div class="big">' + h.ordersDue + '</div><div class="sub">' + h.openOrders + ' open orders</div></div>' +
       '<div class="card tap" onclick="go(\'orders\',\'late\')"><div class="sub">Late orders</div><div class="big' + (h.late ? ' red' : '') + '">' + h.late + '</div><div class="sub">past their ready date</div></div>' +
@@ -1503,8 +1531,9 @@ function showMore() {
   app('<main><h2 style="margin-left:4px">More</h2><div class="list">' +
     '<div class="row"><div>Signed in as<div class="sub">' + esc(S.user.name) + ' &middot; ' + esc(S.user.role) + '</div></div></div>' +
     '<div class="row tap" onclick="showPromises()"><div>Our six promises<div class="sub">What every client can expect. Share it on WhatsApp</div></div></div>' +
+    (canInstallHere() ? (isInstalled() ? '<div class="row"><div>App<div class="sub">Installed on this phone</div></div><span class="pill gold">&#10003;</span></div>' : '<div class="row tap" onclick="installApp()"><div>Install the app<div class="sub">Put Nemak’s Hub on this phone’s home screen</div></div><span class="pill gold">Get</span></div>') + (isStaff() ? '<div class="row tap" onclick="shareInvite()"><div>Invite someone to the app<div class="sub">Sends the install link on WhatsApp. Give the PIN separately</div></div></div>' : '') : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 4.6 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 4.7 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
 }
 
@@ -1786,8 +1815,141 @@ function docMemo(d, m) {
     '<br><i>We don&#8217;t just make clothes. We create the feeling that changes how you show up.</i></div><div class="i-qr"><img src="' + DOC_QR + '" alt=""><div>Scan to chat</div></div></div>';
 }
 
+
+/* ---------- install as an app (home-screen icon, full screen, no links) ---------- */
+var APP_URL = 'https://houseofnemaks.github.io/hub/';
+var APP_ICON = 'data:image/png;base64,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';
+var INST = { prompt: null };
+function canInstallHere() { return !IN_GAS || window.NH_PREVIEW; }
+function isInstalled() {
+  try { if (window.matchMedia && (matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches)) return true; } catch (e) {}
+  return window.navigator.standalone === true;
+}
+function phoneKind() {
+  var ua = navigator.userAgent || '';
+  var ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var android = /Android/.test(ua);
+  var inApp = /FBAN|FBAV|Instagram|WhatsApp|Snapchat|TikTok|musical_ly|Line\//.test(ua) || (android && /; wv\)/.test(ua));
+  var iosOther = ios && /CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua);
+  var samsung = /SamsungBrowser/.test(ua);
+  return { ios: ios, android: android, inApp: inApp, iosOther: iosOther, samsung: samsung, desktop: !ios && !android };
+}
+window.addEventListener('beforeinstallprompt', function (e) {
+  e.preventDefault(); INST.prompt = e;
+  var c = document.querySelector('.install-card .go'); if (c) c.textContent = 'Install';
+});
+window.addEventListener('appinstalled', function () {
+  INST.prompt = null; store.set('nh_installed', '1');
+  var c = document.querySelector('.install-card'); if (c) c.remove();
+  closeSheet(); toast('Installed. Open Nemak\u2019s Hub from your home screen.');
+});
+function installWanted() {
+  if (!canInstallHere() || isInstalled()) return false;
+  var snooze = +(store.get('nh_inst_snooze') || 0);
+  return Date.now() > snooze;
+}
+function installCard() {
+  if (!installWanted()) return '';
+  var k = phoneKind();
+  return '<div class="install-card"><img src="' + APP_ICON + '" alt=""><div class="t">Get the Nemak\u2019s Hub app<div class="sub">' +
+    (k.desktop ? 'Put it on your phone or computer.' : 'An icon on your home screen. Opens full screen, no links.') + '</div></div>' +
+    '<button class="go" onclick="installApp()">' + (INST.prompt ? 'Install' : 'How') + '</button>' +
+    '<button class="x" aria-label="Not now" onclick="snoozeInstall(this)">&times;</button></div>';
+}
+function snoozeInstall(btn) {
+  store.set('nh_inst_snooze', String(Date.now() + 3 * 864e5));
+  var c = btn && btn.closest('.install-card'); if (c) c.remove();
+}
+var I_SHARE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>';
+var I_PLUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8M8 12h8"/></svg>';
+var I_DOTS = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>';
+var I_HDOTS = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
+var I_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+var I_COMPASS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z" fill="currentColor"/></svg>';
+function instStep(n, icon, html) {
+  return '<div class="row"><span class="n">' + n + '</span><div style="flex:1">' + html + '</div>' + (icon ? '<span class="ico">' + icon + '</span>' : '') + '</div>';
+}
+function instHero(sub) {
+  return '<div class="inst-hero"><img src="' + APP_ICON + '" alt=""><div><b>Nemak\u2019s Hub</b><div class="sub">' + sub + '</div></div></div>';
+}
+function installApp() {
+  if (isInstalled()) return sheet(instHero('Already installed on this phone.') + '<p class="sheet-text">You\u2019re using the app now. Open it any time from your home screen.</p><button class="btn" onclick="closeSheet()">Done</button>');
+  if (INST.prompt) {
+    var ev = INST.prompt;
+    ev.prompt();
+    return (ev.userChoice || Promise.resolve({})).then(function (c) {
+      if (c && c.outcome === 'accepted') { INST.prompt = null; store.set('nh_installed', '1'); toast('Installing\u2026 the icon will appear on your home screen.'); }
+    });
+  }
+  var k = phoneKind(), body;
+  if (k.ios && (k.inApp || k.iosOther)) {
+    body = instHero('Open this page in Safari first.') + '<div class="list inst-steps">' +
+      instStep(1, null, '<b>Copy the link</b><div class="sub">Tap the button below.</div>') +
+      instStep(2, I_COMPASS, '<b>Open Safari</b> and paste it in the address bar') +
+      instStep(3, null, '<b>Tap the button in Safari</b> that says Get the app, and follow the steps') +
+      '</div><button class="btn" onclick="copyAppLink()">Copy the link</button>' +
+      '<p class="inst-note">In WhatsApp you can also tap the compass or <b>Open in Safari</b> at the bottom of the page.</p>';
+  } else if (k.ios) {
+    body = instHero('Three taps in Safari, then it\u2019s on your home screen.') + '<div class="list inst-steps">' +
+      instStep(1, I_SHARE, '<b>Tap Share</b><div class="sub">The square with an arrow, at the bottom of Safari. On newer iPhones tap <b>\u2022\u2022\u2022</b> first, then Share.</div>') +
+      instStep(2, I_PLUS, '<b>Tap Add to Home Screen</b><div class="sub">Scroll down the list if you don\u2019t see it.</div>') +
+      instStep(3, I_CHECK, '<b>Tap Add</b><div class="sub">The gold N icon appears. Open the app from there from now on.</div>') +
+      '</div><button class="btn" onclick="closeSheet();pointAtShare()">Show me</button>' +
+      '<button class="btn plain" onclick="closeSheet()">Later</button>';
+  } else if (k.android && k.inApp) {
+    body = instHero('Open this page in Chrome first.') + '<div class="list inst-steps">' +
+      instStep(1, I_DOTS, '<b>Tap the menu</b> (top right)') +
+      instStep(2, null, '<b>Tap Open in Chrome</b>, or Open in browser') +
+      instStep(3, I_PLUS, '<b>Tap Install</b> on the Nemak\u2019s Hub banner') +
+      '</div><a class="btn" style="text-align:center;text-decoration:none" href="intent://houseofnemaks.github.io/hub/?install=1#Intent;scheme=https;package=com.android.chrome;end">Open in Chrome</a>' +
+      '<button class="btn ghost" onclick="copyAppLink()">Copy the link</button>';
+  } else if (k.android) {
+    body = instHero('Two taps, then it\u2019s on your home screen.') + '<div class="list inst-steps">' +
+      instStep(1, k.samsung ? I_HDOTS : I_DOTS, '<b>Tap the menu</b><div class="sub">' + (k.samsung ? 'The three lines at the bottom right.' : 'The three dots at the top right of Chrome.') + '</div>') +
+      instStep(2, I_PLUS, '<b>Tap Install app</b><div class="sub">Or <b>Add to Home screen</b>, then <b>Install</b>.</div>') +
+      instStep(3, I_CHECK, '<b>Open it from your home screen</b><div class="sub">Look for the gold N icon.</div>') +
+      '</div><button class="btn" onclick="closeSheet()">Got it</button>';
+  } else {
+    body = instHero('Best on your phone. Scan this with the phone camera.') +
+      '<div class="inst-qr"><div id="inst-qr"></div></div>' +
+      '<p class="inst-note" style="text-align:center">Or send yourself this link: <b>' + APP_URL.replace('https://', '') + '</b><br>On a computer, use the install icon in Chrome\u2019s address bar.</p>' +
+      '<button class="btn" onclick="copyAppLink()">Copy the link</button><button class="btn plain" onclick="closeSheet()">Close</button>';
+  }
+  sheet(body);
+  if (k.desktop) drawQR();
+}
+function drawQR() {
+  var go = function () { var el = $('inst-qr'); if (el && window.QRCode) { el.innerHTML = ''; new QRCode(el, { text: APP_URL + '?install=1', width: 180, height: 180, colorDark: '#0B0B0B', colorLight: '#ffffff' }); } };
+  if (window.QRCode) return go();
+  var sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js'; sc.onload = go; document.head.appendChild(sc);
+}
+function copyAppLink() {
+  var link = APP_URL + '?install=1';
+  var ok = function () { toast('Link copied'); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(ok, function () { prompt('Copy this link', link); });
+  else { try { prompt('Copy this link', link); } catch (e) {} }
+}
+function pointAtShare() {
+  var p = document.createElement('div'); p.className = 'inst-pointer';
+  p.innerHTML = 'Tap Share below<br><span style="font-size:22px">&darr;</span>';
+  document.body.appendChild(p); setTimeout(function () { p.remove(); }, 6000);
+}
+function inviteText(name) {
+  return 'Hi' + (name ? ' ' + name : '') + ', here is the Nemak\u2019s Hub app: ' + APP_URL + '?install=1\n' +
+    'Open the link and tap Get the app to put it on your home screen. Sign in with your phone number and the PIN I give you.';
+}
+function shareInvite() {
+  var t = inviteText('');
+  if (navigator.share) return navigator.share({ title: 'Nemak\u2019s Hub', text: t }).catch(function () {});
+  window.open('https://wa.me/?text=' + encodeURIComponent(t), '_blank');
+}
+if (canInstallHere() && !IN_GAS && 'serviceWorker' in navigator && location.protocol === 'https:') {
+  window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+}
+
 /* ---------- start ---------- */
 (function start() {
+  if (/[?&]install=1/.test(location.search) && canInstallHere() && !isInstalled()) setTimeout(installApp, 900);
   S.token = store.get('nh_token');
   if (!S.token) return showLogin();
   api('whoAmI', S.token).then(function (u) { S.user = u; go('home'); }).catch(function () { showLogin(); });
