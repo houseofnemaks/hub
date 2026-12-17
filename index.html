@@ -249,6 +249,8 @@
   /* While a remembered screen refreshes, only actions wait; browsing stays free */
   #app.stale .btn, #app.stale input, #app.stale select, #app.stale textarea { pointer-events: none; opacity: .7; }
 
+  .bday { display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; }
+  .hint { color: var(--muted); font-size: 14px; margin: 8px 4px 0; }
   /* Screen titles: the first heading on a screen is a large title */
   main > h2:first-child, main > .search:first-child > h2:first-child {
     font: 600 32px/1.1 var(--display); letter-spacing: -0.025em; text-transform: none; color: var(--text);
@@ -609,7 +611,7 @@ function showHome() {
     }
     S.todo = h.todo;
     var todo = h.todo.map(function (t, i) {
-      var pill = t.kind === 'message' ? '<span class="pill gold">WhatsApp</span>' : t.kind === 'measure' ? '<span class="pill gold">Measure</span>' :
+      var pill = t.kind === 'birthday' ? '<span class="pill gold">🎂 Today</span>' : t.kind === 'message' ? '<span class="pill gold">WhatsApp</span>' : t.kind === 'measure' ? '<span class="pill gold">Measure</span>' :
         t.kind === 'unmatched' ? '<span class="pill red">Match</span>' : t.urgent ? '<span class="pill red">Late fee</span>' : '<span class="pill">Open</span>';
       return '<div class="row tap" onclick="doTodo(' + i + ')"><div>' + esc(t.title) +
         '<div class="sub">' + esc(t.who) + (t.order_no ? ' &middot; ' + esc(t.order_no) : '') + '</div></div>' + pill + '</div>';
@@ -632,6 +634,7 @@ function doTodo(i) {
   var t = S.todo[i];
   if (t.kind === 'message') return openMessage(t.order_no, t.msg);
   if (t.kind === 'measure') return go('measure', t.client_id);
+  if (t.kind === 'birthday') return openBirthday(t.client_id);
   if (t.kind === 'unmatched') { (S.stack = S.stack || []).push({ view: S.view, arg: S.arg }); S.view = 'unmatched'; S.arg = null; S.anim = 'push'; renderNav(); return showAssign(t.payment_id); }
   go('order', t.order_no);
 }
@@ -681,7 +684,7 @@ function showClient(id) {
       return '<div class="ph" id="ph-' + esc(p.photo_id) + '"></div>';
     }).join('') + '</div>' : '<div class="sub" style="padding:0 4px">No photos yet.</div>';
     app('<main>' +
-      '<header style="padding:18px 4px 8px"><div><h1>' + esc(c.name) + '</h1><div class="sub">' + esc(c.client_id) + ' &middot; ' + esc(c.line) + ' &middot; ' + esc(c.source) + '</div></div></header>' +
+      '<header style="padding:18px 4px 8px"><div><h1>' + esc(c.name) + '</h1><div class="sub">' + esc(c.client_id) + ' &middot; ' + esc(c.line) + ' &middot; ' + esc(c.source) + (c.birthday ? ' &middot; 🎂 ' + fmtBirthday(c.birthday) : '') + '</div></div></header>' +
       '<div class="btn-row"><a class="btn ghost" style="text-align:center;text-decoration:none" href="' + wa + '" target="_blank">WhatsApp</a>' +
       '<button class="btn ghost" onclick="go(\'client-form\',\'' + esc(c.client_id) + '\')">Edit</button></div>' +
       '<div class="btn-row"><button class="btn" onclick="go(\'measure\',\'' + esc(c.client_id) + '\')">Measure</button>' +
@@ -717,6 +720,7 @@ function showClientForm(id) {
     '<label>Other numbers they pay from (optional)</label><input id="f-mpesa" inputmode="tel" value="' + esc(others) + '" placeholder="Separate with commas">' +
     '<label>Line</label><select id="f-line"><option value="">Choose</option>' + opt(['Men', 'Women'], c ? c.line : '') + '</select>' +
     '<label>How they found us</label><select id="f-source">' + opt(['WhatsApp', 'Instagram', 'TikTok', 'Email', 'Referral', 'Walk-in', 'Other'], c ? c.source : 'WhatsApp') + '</select>' +
+    birthdayFields(c ? c.birthday : '') +
     '<label>Notes (optional)</label><textarea id="f-notes">' + esc(c ? c.notes : '') + '</textarea>' +
     '<div class="check"><input type="checkbox" id="f-consent"' + (c && c.consent_at ? ' checked disabled' : '') + '><div>The client agrees that House of Nemak&#8217;s keeps their contact details and measurements to make their clothes.</div></div>' +
     '<div class="check"><input type="checkbox" id="f-photo"' + (c && c.photo_consent === 'Yes' ? ' checked' : '') + '><div>The client agrees to photos of fabric, fittings and designs being kept privately.</div></div>' +
@@ -725,13 +729,39 @@ function showClientForm(id) {
     '</main>');
 }
 
+/* Birthday: day and month only, no year. */
+var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function birthdayFields(b) {
+  var m = /(\d{2})-(\d{2})$/.exec(b || ''), mm = m ? Number(m[1]) : 0, dd = m ? Number(m[2]) : 0, days = '';
+  for (var i = 1; i <= 31; i++) days += '<option value="' + i + '"' + (i === dd ? ' selected' : '') + '>' + i + '</option>';
+  return '<label>Birthday (optional)</label><div class="bday">' +
+    '<select id="f-bday-d" aria-label="Birthday day"><option value="">Day</option>' + days + '</select>' +
+    '<select id="f-bday-m" aria-label="Birthday month"><option value="">Month</option>' +
+    MONTHS.map(function (n, i) { return '<option value="' + (i + 1) + '"' + (i + 1 === mm ? ' selected' : '') + '>' + n + '</option>'; }).join('') +
+    '</select></div><div class="hint">🎂 We will wish them a happy birthday on WhatsApp every year on this day. No year needed.</div>';
+}
+function birthdayValue() {
+  var d = $('f-bday-d').value, m = $('f-bday-m').value;
+  if (!d && !m) return '';
+  if (!d || !m) return null;
+  var max = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+  if (Number(d) > max) return null;
+  return ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2);
+}
+function fmtBirthday(b) {
+  var m = /(\d{2})-(\d{2})$/.exec(b || '');
+  return m ? Number(m[2]) + ' ' + MONTHS[Number(m[1]) - 1] : '';
+}
+
 function saveClientForm(id) {
   var btn = $('f-save');
   var data = {
     client_id: id || '', name: $('f-name').value, whatsapp: $('f-wa').value, mpesa_numbers: $('f-mpesa').value,
     line: $('f-line').value, source: $('f-source').value, notes: $('f-notes').value,
-    consent: $('f-consent').checked, photo_consent: $('f-photo').checked
+    consent: $('f-consent').checked, photo_consent: $('f-photo').checked,
+    birthday: birthdayValue()
   };
+  if (data.birthday === null) return toast('Choose both the day and the month of the birthday, or leave both empty.', true);
   busy(btn, true);
   api('saveClient', S.token, data).then(function (newId) {
     toast('Client saved');
@@ -1129,6 +1159,22 @@ function openMessage(orderNo, kind) {
       '<a class="btn" style="text-align:center;text-decoration:none" href="' + esc(d.url) + '" target="_blank" onclick="messageSent()">Open WhatsApp</a>' +
       '<button class="btn plain" onclick="closeSheet()">Not now</button>');
   }).catch(fail);
+}
+
+/* Birthday wish: drafted for Nelly, one tap opens WhatsApp with it ready to send. */
+function openBirthday(clientId) {
+  api('draftBirthday', S.token, clientId).then(function (d) {
+    S.draftBday = clientId;
+    sheet('<h3 class="sheet-title">Happy birthday 🎂</h3>' +
+      '<div class="sub" style="margin-bottom:8px">To ' + esc(phoneLocal(d.phone)) + '</div>' +
+      '<div class="pre">' + esc(d.text) + '</div>' +
+      '<a class="btn" style="text-align:center;text-decoration:none" href="' + esc(d.url) + '" target="_blank" onclick="birthdaySent()">Send on WhatsApp</a>' +
+      '<button class="btn plain" onclick="closeSheet()">Not now</button>');
+  }).catch(fail);
+}
+function birthdaySent() {
+  var id = S.draftBday;
+  api('logBirthdaySent', S.token, id).then(function () { closeSheet(); forgetScreens('home'); toast('Birthday wish logged'); if (S.view === 'home') showHome(); }).catch(fail);
 }
 
 function messageSent() {
