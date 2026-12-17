@@ -432,6 +432,30 @@
   #netbar.err { border-color: #E5534B; } #netbar.err .dot { background: #E5534B; }
   body.has-netbar #app { padding-top: 40px; }
   @media (prefers-reduced-motion: reduce) { #netbar { transition: none; } }
+
+  /* ---------- Chairperson overview ---------- */
+  .board h2 { margin-top: 22px; }
+  .bd-hero { padding: 16px 16px 12px; }
+  .bd-big { font-family: Poppins, var(--ui); font-size: 34px; font-weight: 600; color: var(--gold); letter-spacing: -0.02em; margin: 2px 0 4px; }
+  .bd-delta { font-weight: 600; } .bd-delta.up { color: #5FBF77; } .bd-delta.down { color: #E5534B; }
+  .bd-bars { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; height: 150px; margin-top: 14px; }
+  .bd-bar { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+  .bd-bar .v { font-size: 11px; color: var(--muted); height: 16px; white-space: nowrap; }
+  .bd-bar .col { flex: 1; width: 100%; display: flex; align-items: flex-end; }
+  .bd-bar .col span { display: block; width: 100%; border-radius: 6px 6px 3px 3px; background: rgba(205,164,96,.32); }
+  .bd-bar.cur .col span { background: var(--gold); }
+  .bd-bar.cur .v { color: var(--gold); font-weight: 600; }
+  .bd-bar .m { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .bd-bar.cur .m { color: var(--text); font-weight: 600; }
+  .bd-promise { display: flex; gap: 14px; align-items: center; }
+  .bd-ring { --p: 0; flex: none; width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center;
+    background: radial-gradient(closest-side, var(--card) 76%, transparent 78%), conic-gradient(var(--gold) calc(var(--p) * 1%), var(--line) 0); }
+  .bd-ring b { font-size: 16px; color: var(--gold); }
+  .bd-track { height: 6px; border-radius: 3px; background: var(--card-2); margin-top: 7px; overflow: hidden; }
+  .bd-track span { display: block; height: 100%; border-radius: 3px; background: var(--gold); }
+  .bd-stages .row { align-items: center; }
+  .bd-n { color: var(--gold); font-variant-numeric: tabular-nums; margin-left: 12px; }
+  .bd-foot { color: var(--muted); font-size: 13px; text-align: center; margin: 18px 10px 8px; line-height: 1.45; }
 </style>
 </head>
 <body>
@@ -879,7 +903,7 @@ function renderNav() {
   var v = S.view;
   if (!isStaff()) {
     $('nav-slot').innerHTML = '<nav style="grid-template-columns:1fr 1fr">' +
-      '<button class="' + (v === 'home' ? 'on' : '') + '" onclick="go(\'home\')">My jobs</button>' +
+      '<button class="' + (v === 'home' ? 'on' : '') + '" onclick="go(\'home\')">' + (S.user.role === 'CHAIR' ? 'Overview' : 'My jobs') + '</button>' +
       '<button class="' + (v === 'more' ? 'on' : '') + '" onclick="go(\'more\')">More</button></nav>';
     return;
   }
@@ -1070,6 +1094,7 @@ function showHome() {
     var top = '<header><img class="mark" src="' + LOGO + '" alt=""><div><h1>' + greeting() + ', ' + esc(h.user.first_name) + '</h1>' +
       '<div class="sub">' + new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + '</div></div></header>';
     if (h.tailor) return showJobs(top, h.jobs);
+    if (h.board) return showBoard(h);
     if (h.limited) {
       return app(top + '<main><div class="card"><b>Your screen is coming soon.</b><div class="sub" style="margin-top:6px">The board view arrives in Phase 3.</div></div></main>');
     }
@@ -1092,6 +1117,69 @@ function showHome() {
       '<h2>What to do today</h2><div class="list">' + todo + '</div>' +
       '</main>');
   }).catch(function (e) { if (!S.token) showLogin(); else fail(e); });
+}
+
+/* ---------- Chairperson: the business at a glance (totals only, nothing to edit) ---------- */
+var MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function kesShort(n) {
+  n = Number(n) || 0;
+  if (Math.abs(n) >= 1e6) return 'KES ' + (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, '') + 'M';
+  if (Math.abs(n) >= 1e4) return 'KES ' + Math.round(n / 1e3) + 'K';
+  return kes(n);
+}
+function showBoard(h) {
+  var b = h.board, mName = MONTHS[+b.month.slice(5) - 1];
+  var change = '';
+  if (b.moneyLastMTD > 0) {
+    var pc = Math.round((b.moneyMonth - b.moneyLastMTD) / b.moneyLastMTD * 100);
+    change = '<span class="bd-delta ' + (pc >= 0 ? 'up' : 'down') + '">' + (pc >= 0 ? '&#9650; ' : '&#9660; ') + Math.abs(pc) + '%</span> vs the same days last month';
+  } else change = b.moneyMonth > 0 ? 'First payments on the books' : 'No payments yet this month';
+  var max = Math.max.apply(null, b.trend.map(function (t) { return t.total; }).concat([1]));
+  var bars = '<div class="bd-bars" role="img" aria-label="Money in for the last six months">' + b.trend.map(function (t, i) {
+    var hgt = Math.max(3, Math.round(t.total / max * 100)), cur = i === b.trend.length - 1;
+    return '<div class="bd-bar' + (cur ? ' cur' : '') + '"><div class="v">' + (t.total ? kesShort(t.total).replace('KES ', '') : '') + '</div>' +
+      '<div class="col"><span style="height:' + hgt + '%"></span></div><div class="m">' + MON3[+t.month.slice(5) - 1] + '</div></div>';
+  }).join('') + '</div>';
+  var rate = b.judged ? Math.round(b.onTime / b.judged * 100) : null;
+  var ring = '<div class="bd-ring" style="--p:' + (rate === null ? 0 : rate) + '"><b>' + (rate === null ? '&ndash;' : rate + '%') + '</b></div>';
+  var stMax = Math.max.apply(null, b.stages.map(function (x) { return x.count; }).concat([1]));
+  var stages = b.stages.length ? b.stages.map(function (x) {
+    return '<div class="row"><div style="flex:1">' + esc(x.stage) + '<div class="bd-track"><span style="width:' + Math.round(x.count / stMax * 100) + '%"></span></div></div><b class="bd-n">' + x.count + '</b></div>';
+  }).join('') : '<div class="empty">No orders in the workroom right now.</div>';
+  var garments = b.topGarments.length ? b.topGarments.map(function (g) {
+    return '<div class="row"><div>' + esc(g.garment) + '</div><b class="bd-n">' + g.pieces + (g.pieces === 1 ? ' piece' : ' pieces') + '</b></div>';
+  }).join('') : '<div class="empty">No orders yet this year.</div>';
+
+  var top = '<header><img class="mark" src="' + LOGO + '" alt=""><div><h1>' + greeting() + ', ' + esc(h.user.first_name) + '</h1>' +
+    '<div class="sub">Chairperson &middot; ' + new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + '</div></div></header>';
+  app(top + '<main class="board">' + installCard() +
+    '<div class="card bd-hero"><div class="sub">Money in, ' + mName + ' so far</div><div class="bd-big">' + kes(b.moneyMonth) + '</div>' +
+      '<div class="sub">' + change + '</div>' + bars + '</div>' +
+
+    '<h2>This month</h2><div class="cards">' +
+      '<div class="card"><div class="sub">Orders taken</div><div class="big">' + b.ordersMonth + '</div><div class="sub">worth ' + kesShort(b.ordersMonthValue) + '</div></div>' +
+      '<div class="card"><div class="sub">Collected by clients</div><div class="big">' + b.collectedMonth + '</div><div class="sub">garments handed over</div></div>' +
+      '<div class="card"><div class="sub">New clients</div><div class="big">' + b.newClientsMonth + '</div><div class="sub">' + b.clients + ' clients in all</div></div>' +
+      '<div class="card"><div class="sub">Late fees charged</div><div class="big" style="font-size:21px">' + kes(b.lateFeesMonth) + '</div><div class="sub">' + b.latePct + '% after ' + b.graceDays + ' days</div></div>' +
+    '</div>' +
+
+    '<h2>Our promises</h2><div class="card bd-promise">' + ring +
+      '<div><b>A date we keep</b><div class="sub">' + (b.judged ? b.onTime + ' of ' + b.judged + ' garments ready on or before the date we gave, last 90 days.' : 'Shows once garments start reaching "Ready for collection".') + '</div></div></div>' +
+    '<div class="cards" style="margin-top:10px">' +
+      '<div class="card"><div class="sub">Late right now</div><div class="big' + (b.late ? ' red' : '') + '">' + b.late + '</div><div class="sub">past the date given</div></div>' +
+      '<div class="card"><div class="sub">Due in 7 days</div><div class="big">' + b.dueWeek + '</div><div class="sub">to be ready</div></div>' +
+    '</div>' +
+
+    '<h2>Money position</h2><div class="list">' +
+      '<div class="row"><div>Open orders<div class="sub">' + b.openOrders + ' in progress</div></div><b>' + kes(b.openValue) + '</b></div>' +
+      '<div class="row"><div>Owed to us<div class="sub">balances on confirmed orders</div></div><b>' + kes(b.owed) + '</b></div>' +
+      '<div class="row"><div>Payments to match<div class="sub">money in, not yet linked to an order</div></div><b>' + b.unmatched + '</b></div>' +
+    '</div>' +
+
+    '<h2>In the workroom</h2><div class="list bd-stages">' + stages + '</div>' +
+    '<h2>Most made this year</h2><div class="list">' + garments + '</div>' +
+    '<p class="bd-foot">Totals only. Client details and measurements stay private to the studio. Updated each time you open it.</p>' +
+    '</main>');
 }
 
 function doTodo(i) {
@@ -1854,7 +1942,7 @@ function showMore() {
     '<div class="row tap" onclick="showPromises()"><div>Our six promises<div class="sub">What every client can expect. Share it on WhatsApp</div></div></div>' +
     (canInstallHere() ? (isInstalled() ? '<div class="row"><div>App<div class="sub">Installed on this phone</div></div><span class="pill gold">&#10003;</span></div>' : '<div class="row tap" onclick="installApp()"><div>Install the app<div class="sub">Put Nemak’s Hub on this phone’s home screen</div></div><span class="pill gold">Get</span></div>') + (isStaff() ? '<div class="row tap" onclick="shareInvite()"><div>Invite someone to the app<div class="sub">Sends the install link on WhatsApp. Give the PIN separately</div></div></div>' : '') : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 4.8 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 4.9 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
 }
 
