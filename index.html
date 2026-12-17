@@ -896,7 +896,7 @@ function fmtDateTime(s) {
 function busy(btn, on) { if (btn) { btn.disabled = on; btn.dataset.label = btn.dataset.label || btn.textContent; btn.textContent = on ? 'Saving...' : btn.dataset.label; } }
 
 /* ---------- navigation ---------- */
-function isStaff() { return S.user && (S.user.role === 'CEO' || S.user.role === 'CFO'); }
+function isStaff() { return S.user && (S.user.role === 'CEO' || S.user.role === 'CFO' || S.user.role === 'CHAIR'); }
 
 function renderNav() {
   if (!S.user) { $('nav-slot').innerHTML = ''; return; }
@@ -918,7 +918,7 @@ function renderNav() {
 }
 
 var TABS = { home: 1, clients: 1, orders: 1, more: 1 };
-var VIEW_NAMES = { home: 'Home', clients: 'Clients', client: 'Client', orders: 'Orders', order: 'Order', more: 'More',
+var VIEW_NAMES = { board: 'Overview', home: 'Home', clients: 'Clients', client: 'Client', orders: 'Orders', order: 'Order', more: 'More',
   measure: 'Measurements', 'client-form': 'Client', 'order-form': 'Order', pay: 'Payment', unmatched: 'Payments' };
 function go(view, arg, back) {
   S.stack = S.stack || [];
@@ -939,6 +939,7 @@ function go(view, arg, back) {
   if (view === 'pay') return showPay(arg);
   if (view === 'unmatched') return showUnmatched();
   if (view === 'more') return showMore();
+  if (view === 'board') return showBoardScreen();
 }
 
 function goBack() {
@@ -1094,7 +1095,6 @@ function showHome() {
     var top = '<header><img class="mark" src="' + LOGO + '" alt=""><div><h1>' + greeting() + ', ' + esc(h.user.first_name) + '</h1>' +
       '<div class="sub">' + new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + '</div></div></header>';
     if (h.tailor) return showJobs(top, h.jobs);
-    if (h.board) return showBoard(h);
     if (h.limited) {
       return app(top + '<main><div class="card"><b>Your screen is coming soon.</b><div class="sub" style="margin-top:6px">The board view arrives in Phase 3.</div></div></main>');
     }
@@ -1111,7 +1111,7 @@ function showHome() {
       '<div class="cards">' +
       '<div class="card tap" onclick="go(\'orders\',\'week\')"><div class="sub">Due in 7 days</div><div class="big">' + h.ordersDue + '</div><div class="sub">' + h.openOrders + ' open orders</div></div>' +
       '<div class="card tap" onclick="go(\'orders\',\'late\')"><div class="sub">Late orders</div><div class="big' + (h.late ? ' red' : '') + '">' + h.late + '</div><div class="sub">past their ready date</div></div>' +
-      '<div class="card"><div class="sub">Money in, 7 days</div><div class="big" style="font-size:21px">' + kes(h.moneyThisWeek) + '</div><div class="sub">' + (h.unmatched ? h.unmatched + ' to match' : 'all matched') + '</div></div>' +
+      '<div class="card tap" onclick="go(\'board\')"><div class="sub">Money in, 7 days</div><div class="big" style="font-size:21px">' + kes(h.moneyThisWeek) + '</div><div class="sub">' + (h.unmatched ? h.unmatched + ' to match' : 'all matched') + '</div></div>' +
       '<div class="card tap" onclick="go(\'orders\',\'open\')"><div class="sub">Who owes us</div><div class="big" style="font-size:21px">' + kes(h.owed) + '</div><div class="sub">on open orders</div></div>' +
       '</div>' +
       '<h2>What to do today</h2><div class="list">' + todo + '</div>' +
@@ -1126,6 +1126,10 @@ function kesShort(n) {
   if (Math.abs(n) >= 1e6) return 'KES ' + (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, '') + 'M';
   if (Math.abs(n) >= 1e4) return 'KES ' + Math.round(n / 1e3) + 'K';
   return kes(n);
+}
+function showBoardScreen() {
+  loading('board');
+  api('getBoard', S.token).then(function (b) { showBoard({ user: S.user, board: b }); }).catch(fail);
 }
 function showBoard(h) {
   var b = h.board, mName = MONTHS[+b.month.slice(5) - 1];
@@ -1150,9 +1154,9 @@ function showBoard(h) {
     return '<div class="row"><div>' + esc(g.garment) + '</div><b class="bd-n">' + g.pieces + (g.pieces === 1 ? ' piece' : ' pieces') + '</b></div>';
   }).join('') : '<div class="empty">No orders yet this year.</div>';
 
-  var top = '<header><img class="mark" src="' + LOGO + '" alt=""><div><h1>' + greeting() + ', ' + esc(h.user.first_name) + '</h1>' +
-    '<div class="sub">Chairperson &middot; ' + new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + '</div></div></header>';
-  app(top + '<main class="board">' + installCard() +
+  var top = '<header style="padding-top:6px"><div><h1>Business overview</h1>' +
+    '<div class="sub">House of Nemak&#8217;s &middot; ' + new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + '</div></div></header>';
+  app(top + '<main class="board">' +
     '<div class="card bd-hero"><div class="sub">Money in, ' + mName + ' so far</div><div class="bd-big">' + kes(b.moneyMonth) + '</div>' +
       '<div class="sub">' + change + '</div>' + bars + '</div>' +
 
@@ -1938,11 +1942,12 @@ function jobNext(i) {
 /* ---------- more ---------- */
 function showMore() {
   app('<main><h2 style="margin-left:4px">More</h2><div class="list">' +
-    '<div class="row"><div>Signed in as<div class="sub">' + esc(S.user.name) + ' &middot; ' + esc(S.user.role) + '</div></div></div>' +
+    '<div class="row"><div>Signed in as<div class="sub">' + esc(S.user.name) + ' &middot; ' + esc(S.user.role === 'CHAIR' ? 'Chairperson' : S.user.role) + '</div></div></div>' +
     '<div class="row tap" onclick="showPromises()"><div>Our six promises<div class="sub">What every client can expect. Share it on WhatsApp</div></div></div>' +
     (canInstallHere() ? (isInstalled() ? '<div class="row"><div>App<div class="sub">Installed on this phone</div></div><span class="pill gold">&#10003;</span></div>' : '<div class="row tap" onclick="installApp()"><div>Install the app<div class="sub">Put Nemak’s Hub on this phone’s home screen</div></div><span class="pill gold">Get</span></div>') + (isStaff() ? '<div class="row tap" onclick="shareInvite()"><div>Invite someone to the app<div class="sub">Sends the install link on WhatsApp. Give the PIN separately</div></div></div>' : '') : '') +
+    (isStaff() ? '<div class="row tap" onclick="go(\'board\')"><div>Business overview<div class="sub">Money in, orders, promises kept, the workroom</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 4.9 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 4.10 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
 }
 
