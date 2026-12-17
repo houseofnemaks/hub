@@ -322,7 +322,7 @@ document.addEventListener('pointerdown', function (e) {
   if (m) api(m[1] === 'order' ? 'getOrder' : 'getClient', S.token, m[2]).catch(function () {});
 }, { passive: true });
 /* Where the server lives when the app runs on its own page (not inside Apps Script). */
-var API_URL = 'https://script.google.com/macros/s/AKfycbxu8XQ07wx_VrHVUf2Cox7iE2UU3iZHXHxziT3ao82eupeEj2y6YajWIR1gV8vPVrg9/exec';
+var API_URL = 'https://script.google.com/macros/s/AKfycbz4NZ1MWzACDSoHeXcM6sJXFJGCcN8n911aZIx75uzWa7KaH7hHpW7QGj6KpHX1Drdz/exec';
 var IN_GAS = !!(window.google && google.script && google.script.run);
 function call(fn, args) {
   if (!IN_GAS) {
