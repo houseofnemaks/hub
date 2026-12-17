@@ -1,7 +1,7 @@
 /* Nemak's Hub service worker: lets phones install the app and opens it fast.
    The app page is always fetched fresh when there is internet (so updates arrive at once);
    the saved copy is used only when the network is slow or down. Google (data) calls are never touched. */
-var CACHE = 'nh-shell-v1';
+var CACHE = 'nh-shell-v2';
 var SHELL = ['./', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 
 self.addEventListener('install', function (e) {

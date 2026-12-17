@@ -1872,11 +1872,16 @@ function instStep(n, icon, html) {
 function instHero(sub) {
   return '<div class="inst-hero"><img src="' + APP_ICON + '" alt=""><div><b>Nemak\u2019s Hub</b><div class="sub">' + sub + '</div></div></div>';
 }
-function installApp() {
+function installApp(auto) {
   if (isInstalled()) return sheet(instHero('Already installed on this phone.') + '<p class="sheet-text">You\u2019re using the app now. Open it any time from your home screen.</p><button class="btn" onclick="closeSheet()">Done</button>');
+  if (INST.prompt && auto === true) {
+    return sheet(instHero('One tap and it\u2019s on your home screen.') +
+      '<p class="sheet-text">Opens full screen like any app, with the gold N icon. No more links.</p>' +
+      '<button class="btn" onclick="closeSheet();installApp()">Install Nemak\u2019s Hub</button><button class="btn plain" onclick="closeSheet()">Later</button>');
+  }
   if (INST.prompt) {
     var ev = INST.prompt;
-    ev.prompt();
+    try { ev.prompt(); } catch (e) { INST.prompt = null; return installApp(); }
     return (ev.userChoice || Promise.resolve({})).then(function (c) {
       if (c && c.outcome === 'accepted') { INST.prompt = null; store.set('nh_installed', '1'); toast('Installing\u2026 the icon will appear on your home screen.'); }
     });
@@ -1949,7 +1954,7 @@ if (canInstallHere() && !IN_GAS && 'serviceWorker' in navigator && location.prot
 
 /* ---------- start ---------- */
 (function start() {
-  if (/[?&]install=1/.test(location.search) && canInstallHere() && !isInstalled()) setTimeout(installApp, 900);
+  if (/[?&]install=1/.test(location.search) && canInstallHere() && !isInstalled()) setTimeout(function () { installApp(true); }, 1200);
   S.token = store.get('nh_token');
   if (!S.token) return showLogin();
   api('whoAmI', S.token).then(function (u) { S.user = u; go('home'); }).catch(function () { showLogin(); });
