@@ -420,6 +420,18 @@
   .inst-pointer { position: fixed; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; color: var(--gold); font-size: 13px; font-weight: 600; text-align: center; pointer-events: none; animation: bob 1.2s ease-in-out infinite; }
   @keyframes bob { 0%,100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, 6px); } }
   @media (prefers-reduced-motion: reduce) { .inst-pointer { animation: none; } }
+
+  /* ---------- offline bar ---------- */
+  #netbar { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 8px); transform: translate(-50%, -60px); z-index: 70; display: flex; align-items: center; gap: 8px;
+    max-width: calc(100% - 28px); padding: 7px 14px; border-radius: 99px; border: 1px solid var(--line); background: rgba(30,30,30,.92); color: var(--text);
+    font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 6px 18px rgba(0,0,0,.4);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); transition: transform .35s cubic-bezier(.2,.9,.3,1); }
+  #netbar.show { transform: translate(-50%, 0); }
+  #netbar .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); flex: none; }
+  #netbar.off .dot { background: #8E8E93; }
+  #netbar.err { border-color: #E5534B; } #netbar.err .dot { background: #E5534B; }
+  body.has-netbar #app { padding-top: 40px; }
+  @media (prefers-reduced-motion: reduce) { #netbar { transition: none; } }
 </style>
 </head>
 <body>
@@ -447,18 +459,306 @@ function api(fn) {
   if (READS.test(fn)) {
     var key = fn + JSON.stringify(args), hit = RCACHE[key];
     if (hit && Date.now() - hit.t < 20000) return hit.p;   // same answer within 20 s, or join the call in flight
-    var p = call(fn, args);
+    var p = readThrough(fn, args);
     RCACHE[key] = { t: Date.now(), p: p };
     p.catch(function () { delete RCACHE[key]; });
     return p;
   }
-  if (fn !== 'draftMessage' && fn !== 'readMpesa') RCACHE = {};   // a change: forget cached reads
-  return call(fn, args).then(function (r) {
-    if (fn !== 'draftMessage' && fn !== 'readMpesa' && fn !== 'login' && fn !== 'logout') tick();
-    if (fn !== 'draftMessage' && fn !== 'readMpesa') RCACHE = {};
+  var quiet = fn === 'draftMessage' || fn === 'readMpesa' || fn === 'login' || fn === 'logout';
+  if (!quiet) RCACHE = {};   // a change: forget cached reads
+  var op = quiet ? '' : newOp();
+  if (QUEUE_OK[fn] && noNet()) return enqueue(fn, args, op);
+  return call(fn, args, op).then(function (r) {
+    if (!quiet) { tick(); RCACHE = {}; }
     return r;
+  }, function (e) {
+    if (e.offline && QUEUE_OK[fn]) return enqueue(fn, args, op);   // same op id: the server ignores it if the first try got through
+    if (e.offline) throw new Error(ONLINE_ONLY_MSG[fn] || 'This needs the internet. Try again when you\u2019re connected.');
+    throw e;
   });
 }
+
+/* ================= Offline: saved answers and a send-later box =================
+   Every screen's data is saved on the phone (IndexedDB) after it loads. With no internet the app shows the
+   saved copy and says so. Changes made offline wait in the "send-later box" and go to Google, in order, the
+   moment the phone is back online. Each change carries an id, so the server never records it twice. */
+var QUEUE_OK = { saveClient: 1, saveMeasurementSet: 1, createOrder: 1, recordPayment: 1, setStage: 1, updateOrder: 1,
+  logMessageSent: 1, logBirthdaySent: 1, setEtims: 1, applyLateFee: 1, waiveLateFee: 1, uploadPhoto: 1 };
+var ONLINE_ONLY_MSG = {
+  login: 'Signing in needs the internet the first time on a phone.',
+  draftMessage: 'WhatsApp messages need the internet. Your change is saved; send the message when you\u2019re connected.',
+  draftBirthday: 'Birthday wishes need the internet.',
+  assignPayment: 'Matching payments needs the internet, so the money is checked against the latest records.',
+  reversePayment: 'Reversing a payment needs the internet, so the books stay exact.',
+  readMpesa: 'Reading an M-Pesa message needs the internet. You can type the payment in instead.'
+};
+var QUEUED_NOTE = 'Saved on this phone. It sends by itself when you\u2019re back online.';
+var OFF = { down: false, syncing: false, count: 0, errors: 0, map: {}, seq: 0 };
+var LABELS = { saveClient: 'Client details', saveMeasurementSet: 'Measurements', createOrder: 'New order', recordPayment: 'Payment',
+  setStage: 'Order stage', updateOrder: 'Order changes', logMessageSent: 'WhatsApp message log', logBirthdaySent: 'Birthday wish log',
+  setEtims: 'eTIMS number', applyLateFee: 'Late fee', waiveLateFee: 'Late fee waiver', uploadPhoto: 'Photo' };
+
+var DB = (function () {
+  var dbp = null;
+  function open() {
+    if (!dbp) dbp = new Promise(function (res, rej) {
+      if (!window.indexedDB) return rej(new Error('no idb'));
+      var r = indexedDB.open('nemaks-hub', 1);
+      r.onupgradeneeded = function () { var d = r.result; d.createObjectStore('reads'); d.createObjectStore('outbox', { keyPath: 'id' }); d.createObjectStore('meta'); };
+      r.onsuccess = function () { res(r.result); };
+      r.onerror = function () { rej(r.error); };
+    });
+    return dbp;
+  }
+  function tx(store, mode, fn) {
+    return open().then(function (db) {
+      return new Promise(function (res, rej) {
+        var t = db.transaction(store, mode), out, q = fn(t.objectStore(store));
+        if (q) q.onsuccess = function () { out = q.result; };
+        t.oncomplete = function () { res(out); };
+        t.onerror = t.onabort = function () { rej(t.error); };
+      });
+    });
+  }
+  return {
+    get: function (st, k) { return tx(st, 'readonly', function (s) { return s.get(k); }).catch(function () { return undefined; }); },
+    put: function (st, v, k) { return tx(st, 'readwrite', function (s) { return k === undefined ? s.put(v) : s.put(v, k); }); },
+    del: function (st, k) { return tx(st, 'readwrite', function (s) { return s.delete(k); }).catch(function () {}); },
+    all: function (st) { return tx(st, 'readonly', function (s) { return s.getAll(); }).catch(function () { return []; }); },
+    clear: function (st) { return tx(st, 'readwrite', function (s) { return s.clear(); }).catch(function () {}); }
+  };
+})();
+
+function newOp() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
+function offlineNow() { return !IN_GAS && (navigator.onLine === false || OFF.down); }
+function noNet() { return !IN_GAS && navigator.onLine === false; }
+function netState(up) {
+  var was = OFF.down; OFF.down = !up;
+  if (was !== OFF.down) { renderNetbar(); if (up) setTimeout(flushOutbox, 300); }
+}
+window.addEventListener('online', function () { OFF.down = false; renderNetbar(); flushOutbox(); });
+window.addEventListener('offline', function () { OFF.down = true; renderNetbar(); });
+document.addEventListener('visibilitychange', function () { if (!document.hidden) flushOutbox(); });
+setInterval(function () { if (OFF.count) flushOutbox(); }, 30000);
+
+/* Reads: network first; on no internet use the saved copy (with a local search when the exact search was never made). */
+function rkey(fn, args) { return fn + JSON.stringify(args.slice(1)); }
+function readThrough(fn, args) {
+  if (IN_GAS) return call(fn, args);
+  var key = rkey(fn, args);
+  if (noNet()) return fromSaved(fn, args, key);
+  var net = call(fn, args).then(function (r) { saveRead(key, r, fn); OFF.savedView = false; renderNetbar(); return r; },
+    function (e) { if (e.offline) return fromSaved(fn, args, key); throw e; });
+  if (!OFF.down) return net;
+  // The last try had no signal: show the saved copy after 2.5 s rather than keep people waiting.
+  return new Promise(function (resolve, reject) {
+    var settled = false;
+    net.then(function (r) { if (!settled) { settled = true; resolve(r); } }, function (e) { if (!settled) { settled = true; reject(e); } });
+    setTimeout(function () {
+      if (settled) return;
+      DB.get('reads', key).then(function (hit) { if (hit && !settled) { settled = true; resolve(savedAnswer(hit)); } });
+    }, 2500);
+  });
+}
+function saveRead(key, v, fn) {
+  if (fn === 'getPhoto' && String(v).length > 600000) return;
+  DB.put('reads', { t: Date.now(), v: v }, key).catch(function () {});
+}
+function fromSaved(fn, args, key) {
+  return DB.get('reads', key).then(function (hit) {
+    if (hit) return savedAnswer(hit);
+    var q = String(args[fn === 'listOrders' ? 2 : 1] || '').trim().toLowerCase();
+    if ((fn === 'listClients' || fn === 'listOrders') && q) {        // search inside the saved full list
+      var base = fn === 'listClients' ? rkey(fn, [0, '']) : rkey(fn, [0, args[1], '']);
+      return DB.get('reads', base).then(function (all) {
+        if (!all) throw offlineMissing();
+        var d = q.replace(/\D/g, '').replace(/^0/, '');
+        var rows = all.v.filter(function (r) {
+          var txt = JSON.stringify(r).toLowerCase();
+          return txt.indexOf(q) !== -1 || (d.length >= 3 && txt.replace(/\D/g, ' ').indexOf(d) !== -1);
+        });
+        return savedAnswer({ t: all.t, v: rows });
+      });
+    }
+    throw offlineMissing();
+  });
+}
+function savedAnswer(hit) { OFF.savedView = true; OFF.savedAt = hit.t; renderNetbar(); return hit.v; }
+function offlineMissing() {
+  var e = new Error('You\u2019re offline, and this hasn\u2019t been opened on this phone yet. It will load when the internet is back.');
+  e.offline = true; e.missing = true; return e;
+}
+
+/* Writes made offline: kept in order, shown in the bar, sent automatically. */
+function enqueue(fn, args, op) {
+  var item = { id: op || newOp(), seq: Date.now() * 100 + (OFF.seq++ % 100), fn: fn, args: args.slice(1), at: Date.now(), user: S.user && S.user.user_id };
+  var local = offlineResult(fn, args.slice(1), item);
+  return DB.put('outbox', item).then(function () {
+    OFF.count++; renderNetbar(); S.qnote = QUEUED_NOTE; forgetScreens();
+    return local;
+  }, function () { throw new Error('This phone is out of space, so the change could not be kept. Free some space and try again.'); });
+}
+/* What the screen needs back, built on the phone, so work carries on as if the server had answered. */
+function offlineResult(fn, a, item) {
+  var d = a[0] || {};
+  if (fn === 'saveClient') {
+    var id = d.client_id || ('NEW-' + item.id.slice(-5).toUpperCase());
+    if (!d.client_id) item.temp = id;
+    var c = { client_id: id, name: d.name, whatsapp: d.whatsapp, mpesa_numbers: d.mpesa_numbers, line: d.line, source: d.source,
+      notes: d.notes, birthday: d.birthday || '' };
+    var today = new Date().toISOString().slice(0, 10);
+    if (d.consent) c.consent_at = today;
+    c.photo_consent = d.photo_consent ? 'Yes' : 'No';
+    patchSaved('getClient' + JSON.stringify([id]), function (r) {
+      r = r || { client: {}, sets: [], photos: [], orders: [] };
+      for (var k in c) if (!(k === 'consent_at' && r.client.consent_at)) r.client[k] = c[k];
+      return r;
+    });
+    if (!d.client_id) patchSaved('listClients' + JSON.stringify(['']), function (rows) {
+      return [{ client_id: id, name: d.name, whatsapp: d.whatsapp, line: d.line }].concat(rows || []);
+    });
+    return id;
+  }
+  if (fn === 'saveMeasurementSet') {
+    var cl = S.client || { client: { client_id: d.client_id }, sets: [], photos: [], orders: [] };
+    var tpl = ((S.templates || []).filter ? (S.templates || []).filter(function (t) { return t.template_id === d.template_id; })[0] : null) || { name: d.template_id, fields: [] };
+    var prev = cl.sets.filter(function (x) { return x.template_id === d.template_id; })[0];
+    var pv = {}; (prev ? prev.values : []).forEach(function (v) { pv[v.key] = v.value; });
+    var fields = (tpl.fields && tpl.fields.length) ? tpl.fields : Object.keys(d.values).map(function (k) { return { field_key: k, label: k }; });
+    var set = { set_id: 'Waiting to send', template_id: d.template_id, template_name: tpl.name, taken_on: d.taken_on, taken_by: S.user ? S.user.name : '', notes: d.notes,
+      values: fields.filter(function (f) { return d.values[f.field_key] !== undefined; }).map(function (f) {
+        var v = Number(d.values[f.field_key]), p = pv[f.field_key];
+        return { key: f.field_key, label: f.label, value: v, prev: p === undefined ? null : p, changed: p !== undefined && Math.abs(v - p) > 0.5 };
+      }) };
+    var next = JSON.parse(JSON.stringify(cl)); next.sets.unshift(set);
+    patchSaved('getClient' + JSON.stringify([d.client_id]), function () { return next; });
+    return { client: next, set_id: 'Saved on this phone' };
+  }
+  if (fn === 'createOrder') return { queued: true };
+  if (fn === 'recordPayment') return { queued: true, order_no: d.order_no || '' };
+  if (fn === 'setStage') patchSavedOrder(a[0], function (o) { o.stage = a[1]; });
+  if (fn === 'updateOrder') patchSavedOrder(d.order_no, function (o) { for (var k in d) if (k !== 'order_no') o[k] = d[k]; });
+  return { queued: true };
+}
+function patchSaved(key, fn) {
+  return DB.get('reads', key).then(function (hit) { return DB.put('reads', { t: hit ? hit.t : Date.now(), v: fn(hit && hit.v) }, key); }).catch(function () {});
+}
+function patchSavedOrder(no, fn) { patchSaved('getOrder' + JSON.stringify([no]), function (r) { if (r && r.order) fn(r.order); return r; }); }
+
+function mapTemp(v) {
+  if (typeof v === 'string') return OFF.map[v] || v;
+  if (Array.isArray(v)) return v.map(mapTemp);
+  if (v && typeof v === 'object') { var o = {}; for (var k in v) o[k] = mapTemp(v[k]); return o; }
+  return v;
+}
+function flushOutbox() {
+  if (IN_GAS || OFF.syncing || !S.token || navigator.onLine === false) return Promise.resolve();
+  OFF.syncing = true; renderNetbar();
+  var sent = 0;
+  return DB.all('outbox').then(function (items) {
+    items.sort(function (a, b) { return a.seq - b.seq; });
+    var next = function (i) {
+      if (i >= items.length) return null;
+      var it = items[i];
+      if (it.error && !it.retry) return next(i + 1);
+      return call(it.fn, [S.token].concat(mapTemp(it.args)), it.id).then(function (r) {
+        if (it.temp && typeof r === 'string') { OFF.map[it.temp] = r; DB.put('meta', OFF.map, 'map').catch(function () {}); if (S.arg === it.temp) S.arg = r; }
+        sent++; return DB.del('outbox', it.id).then(function () { return next(i + 1); });
+      }, function (e) {
+        if (e.offline || /sign in again/i.test(e.message)) return 'stop';
+        it.error = e.message; it.retry = false;
+        return DB.put('outbox', it).then(function () { return next(i + 1); });
+      });
+    };
+    return next(0);
+  }).then(function (how) {
+    OFF.syncing = false;
+    if (how === 'stop' && navigator.onLine !== false) { OFF.backoff = Math.min((OFF.backoff || 2000) * 2, 60000); setTimeout(flushOutbox, OFF.backoff); }
+    else OFF.backoff = 0;
+    return refreshOutboxCount().then(function () {
+      if (sent) {
+        RCACHE = {}; forgetScreens();
+        toast(sent === 1 ? 'Your offline change was sent \u2713' : sent + ' offline changes were sent \u2713');
+        if (!$('overlay').firstChild && /^(home|orders|clients|client|order)$/.test(S.view)) go(S.view, S.arg, 'quiet');
+      }
+      if (OFF.errors) renderNetbar();
+    });
+  }, function () { OFF.syncing = false; renderNetbar(); });
+}
+function refreshOutboxCount() {
+  return DB.all('outbox').then(function (items) {
+    OFF.count = items.length; OFF.errors = items.filter(function (x) { return x.error && !x.retry; }).length; renderNetbar(); return items;
+  });
+}
+function renderNetbar() {
+  if (IN_GAS) return;
+  var bar = $('netbar');
+  if (!bar) { bar = document.createElement('button'); bar.id = 'netbar'; bar.type = 'button'; bar.onclick = showOutbox; document.body.appendChild(bar); }
+  var off = offlineNow(), txt = '', cls = '';
+  if (OFF.errors) { txt = OFF.errors + (OFF.errors === 1 ? ' change needs a look' : ' changes need a look'); cls = 'err'; }
+  else if (OFF.syncing && OFF.count) txt = 'Sending ' + OFF.count + (OFF.count === 1 ? ' change\u2026' : ' changes\u2026');
+  else if (OFF.count) { txt = (off ? 'Offline \u00b7 ' : '') + OFF.count + (OFF.count === 1 ? ' change waiting to send' : ' changes waiting to send'); cls = 'wait'; }
+  else if (off) { txt = 'Offline \u00b7 ' + (OFF.savedView && OFF.savedAt ? 'saved ' + ago(OFF.savedAt) : 'showing saved info'); cls = 'off'; }
+  bar.className = cls + (txt ? ' show' : '');
+  bar.innerHTML = '<span class="dot"></span>' + esc(txt);
+  document.body.classList.toggle('has-netbar', !!txt);
+}
+function ago(t) {
+  var m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return 'just now'; if (m < 60) return m + ' min ago';
+  var h = Math.round(m / 60); if (h < 24) return h + ' h ago';
+  return new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+function showOutbox() {
+  refreshOutboxCount().then(function (items) {
+    items.sort(function (a, b) { return a.seq - b.seq; });
+    var off = offlineNow();
+    var rows = items.map(function (it) {
+      var d = it.args[0] || {}, what = d.name || d.order_no || d.client_id || (typeof it.args[0] === 'string' ? it.args[0] : '');
+      if (it.fn === 'recordPayment') what = 'KES ' + Number(d.amount || 0).toLocaleString('en-KE') + (d.order_no ? ' \u00b7 ' + d.order_no : '');
+      if (it.fn === 'setStage') what = it.args[0] + ' \u2192 ' + it.args[1];
+      return '<div class="row"><div>' + esc(LABELS[it.fn] || it.fn) + '<div class="sub">' + esc(what) + ' \u00b7 ' + ago(it.at) + '</div>' +
+        (it.error && !it.retry ? '<div class="sub" style="color:var(--red,#E5534B)">' + esc(it.error) + '</div>' : '') + '</div>' +
+        (it.error && !it.retry ? '<span style="display:flex;gap:6px"><button class="chip on" onclick="retryItem(\'' + it.id + '\')">Retry</button><button class="chip" onclick="dropItem(\'' + it.id + '\')">Remove</button></span>' : '<span class="pill">Waiting</span>') + '</div>';
+    }).join('');
+    sheet('<h3 class="sheet-title">' + (off ? 'You\u2019re offline' : 'Online') + '</h3>' +
+      '<p class="sheet-text">' + (off ? 'You can keep working. Clients, orders and measurements you\u2019ve opened before are on this phone. Changes wait here and send by themselves when the internet is back.' :
+        'Changes made offline are sent automatically.') + '</p>' +
+      (rows ? '<div class="list">' + rows + '</div>' : '<div class="empty">Nothing waiting to send.</div>') +
+      (rows && !off ? '<button class="btn" onclick="closeSheet();flushOutbox()">Send now</button>' : '') +
+      '<button class="btn plain" onclick="closeSheet()">Close</button>');
+  });
+}
+function retryItem(id) { DB.get('outbox', id).then(function (it) { if (!it) return; it.retry = true; delete it.error; return DB.put('outbox', it); }).then(function () { closeSheet(); flushOutbox(); }); }
+function dropItem(id) {
+  ask({ title: 'Remove this change?', text: 'It was never saved to the records. This can\u2019t be undone.', choices: [[true, 'Remove it']], danger: true }).then(function (ok) {
+    if (ok) DB.del('outbox', id).then(refreshOutboxCount).then(function () { showOutbox(); });
+  });
+}
+/* While online, quietly save the screens people use most, so they're there with no signal. */
+function warmOffline() {
+  if (IN_GAS || !S.token || offlineNow() || !isStaff()) return;
+  if (Date.now() - +(store.get('nh_warm') || 0) < 3 * 3600e3) return;
+  store.set('nh_warm', String(Date.now()));
+  var jobs = [['listClients', ['']], ['getOrderOptions', []], ['getTemplates', []]];
+  ['open', 'week', 'late', 'ready', 'all'].forEach(function (f) { jobs.push(['listOrders', [f, '']]); });
+  var run = function (i) {
+    if (i >= jobs.length || offlineNow() || !S.token) return;
+    var j = jobs[i];
+    call(j[0], [S.token].concat(j[1])).then(function (r) {
+      saveRead(rkey(j[0], [0].concat(j[1])), r, j[0]);
+      if (j[0] === 'listOrders' && j[1][0] === 'open') {       // the open orders and their clients, ready for the fitting room
+        var seen = {};
+        r.slice(0, 40).forEach(function (o) {
+          jobs.push(['getOrder', [o.order_no]]);
+          if (o.client_id && !seen[o.client_id]) { seen[o.client_id] = 1; jobs.push(['getClient', [o.client_id]]); }
+        });
+      }
+    }).catch(function () {}).then(function () { setTimeout(function () { run(i + 1); }, 250); });
+  };
+  setTimeout(function () { run(0); }, 2500);
+}
+DB.get('meta', 'map').then(function (m) { if (m) OFF.map = m; });
 function tick() { try { if (navigator.vibrate) navigator.vibrate(10); } catch (e) {} }
 /* Start loading a screen's data the moment a finger touches its row, before the tap completes. */
 document.addEventListener('pointerdown', function (e) {
@@ -470,15 +770,21 @@ document.addEventListener('pointerdown', function (e) {
 /* Where the server lives when the app runs on its own page (not inside Apps Script). */
 var API_URL = 'https://script.google.com/macros/s/AKfycbz4NZ1MWzACDSoHeXcM6sJXFJGCcN8n911aZIx75uzWa7KaH7hHpW7QGj6KpHX1Drdz/exec';
 var IN_GAS = !!(window.google && google.script && google.script.run);
-function call(fn, args) {
+function netErr() { var e = new Error('No internet right now.'); e.offline = true; return e; }
+function call(fn, args, op) {
   if (!IN_GAS) {
     // text/plain keeps this a "simple" request, so the browser sends it straight to Google with no pre-check.
-    return fetch(API_URL, { method: 'POST', redirect: 'follow', body: JSON.stringify({ fn: fn, args: args }),
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' } })
-      .then(function (r) { return r.json(); }, function () { throw new Error('No connection. Check the internet and try again.'); })
+    // A weak signal that never answers is treated like no signal, so the app falls back to what is saved.
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, READS.test(fn) ? 15000 : 30000) : 0;
+    return fetch(API_URL, { method: 'POST', redirect: 'follow', body: JSON.stringify({ fn: fn, args: args, op: op || '' }),
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { clearTimeout(timer); if (!r.ok) throw netErr(); return r.json(); }, function () { clearTimeout(timer); netState(false); throw netErr(); })
       .then(function (d) {
+        netState(true);
         if (d.ok) return d.result;
         var msg = String(d.error || 'Something went wrong.').replace(/^Error:\s*/, '');
+        if (msg === 'BUSY_RETRY') throw netErr();
         if (msg.indexOf('SESSION_EXPIRED') !== -1) { signOutLocal(); throw new Error('Please sign in again.'); }
         throw new Error(msg);
       });
@@ -528,6 +834,7 @@ function loading(key) {
 }
 function forgetScreens(prefix) { Object.keys(SCREENS).forEach(function (k) { if (!prefix || k.indexOf(prefix) === 0) delete SCREENS[k]; }); }
 function toast(msg, isErr) {
+  if (S.qnote && !isErr) { msg = S.qnote; S.qnote = null; }
   var t = document.createElement('div');
   t.className = 'toast' + (isErr ? ' err' : '');
   t.textContent = msg;
@@ -537,6 +844,10 @@ function toast(msg, isErr) {
 function fail(e) {
   S.ck = null;
   var el = $('app');
+  if (el.querySelector('.skel') && e && e.missing) {
+    paint('<main><div class="card" style="margin-top:24px"><b>Not on this phone yet.</b><div class="sub" style="margin:6px 0 12px">You\u2019re offline and this screen hasn\u2019t been opened on this phone before. Everything you\u2019ve opened is available offline.</div><button class="btn ghost" onclick="go(\'home\')">Go home</button></div></main>');
+    return;
+  }
   if (el.querySelector('.skel')) {
     paint('<main><div class="card" style="margin-top:24px"><b>Could not load this screen.</b><div class="sub" style="margin:6px 0 12px">Check the internet connection and try again.</div><button class="btn" onclick="go(S.view)">Try again</button></div></main>');
   } else el.classList.remove('stale');
@@ -588,6 +899,7 @@ var VIEW_NAMES = { home: 'Home', clients: 'Clients', client: 'Client', orders: '
 function go(view, arg, back) {
   S.stack = S.stack || [];
   if (TABS[view] && !back) { S.stack = []; S.anim = 'fade'; }
+  else if (back === 'quiet') S.anim = false;
   else if (back) S.anim = 'pop';
   else { if (S.view && !(S.view === view && S.arg === arg)) S.stack.push({ view: S.view, arg: S.arg }); S.anim = 'push'; }
   S.view = view; S.arg = arg; S.ck = null;
@@ -734,20 +1046,27 @@ function doLogin() {
   var id = $('lg-id').value.trim(), pin = $('lg-pin').value.trim(), btn = $('lg-btn');
   btn.disabled = true; btn.textContent = 'Signing in...';
   api('login', id, pin).then(function (r) {
-    S.token = r.token; S.user = r.user;
+    S.token = r.token; S.user = r.user; store.set('nh_user', JSON.stringify(r.user));
     store.set('nh_token', r.token); store.set('nh_login', id);
     go('home');
   }).catch(function (e) { btn.disabled = false; btn.textContent = 'Sign in'; fail(e); });
 }
 
 function signOutLocal() { S.token = null; S.user = null; store.del('nh_token'); }
-function signOut() { var t = S.token; signOutLocal(); api('logout', t).catch(function () {}); showLogin(); }
+function signOut() {
+  var done = function () { var t = S.token; signOutLocal(); DB.clear('reads'); store.del('nh_warm'); RCACHE = {}; forgetScreens(); api('logout', t).catch(function () {}); showLogin(); };
+  if (!OFF.count) return done();
+  ask({ title: OFF.count + ' change(s) not sent yet', text: 'They are only on this phone. Connect to the internet first so they reach the records.', choices: [['send', 'Send them now'], ['drop', 'Sign out and lose them']] }).then(function (c) {
+    if (c === 'send') return flushOutbox();
+    if (c === 'drop') DB.clear('outbox').then(function () { OFF.count = 0; renderNetbar(); done(); });
+  });
+}
 
 /* ---------- home ---------- */
 function showHome() {
   loading('home');
   api('getHome', S.token).then(function (h) {
-    S.user = h.user; renderNav();
+    S.user = h.user; renderNav(); warmOffline();
     var top = '<header><img class="mark" src="' + LOGO + '" alt=""><div><h1>' + greeting() + ', ' + esc(h.user.first_name) + '</h1>' +
       '<div class="sub">' + new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + '</div></div></header>';
     if (h.tailor) return showJobs(top, h.jobs);
@@ -1119,6 +1438,7 @@ function saveOrderForm() {
     due_date: $('o-due').value, next_fitting: $('o-fit').value, fabric_from: $('o-fabric').value,
     tailor_id: $('o-tailor').value, description: $('o-desc').value, occasion: $('o-occ').value
   }).then(function (no) {
+    if (no && no.queued) { toast('Order saved'); S.view = 'client'; S.arg = S.formClient.client_id; renderNav(); return showClient(S.formClient.client_id); }
     toast('Order ' + no + ' created');
     S.view = 'order'; S.arg = no; renderNav(); showOrder(no, true);
   }).catch(function (e) { busy(btn, false); fail(e); });
@@ -1426,6 +1746,7 @@ function savePay() {
     order_no: orderNo, channel: $('p-channel').value, amount: $('p-amount').value, mpesa_code: $('p-code').value.trim(),
     payer_name: $('p-name').value, payer_number: $('p-number').value, paid_at: $('p-at').value, raw_text: S.pay.raw
   }).then(function (r) {
+    if (r.queued) { toast('Payment saved'); return r.order_no ? go('order', r.order_no) : go('home'); }
     if (!r.order_no) { toast('Saved as unmatched (' + r.payment_id + ')'); return go('home'); }
     toast(r.confirmed ? 'Deposit received: ' + r.order_no + ' is now Confirmed' : 'Payment saved on ' + r.order_no);
     S.view = 'order'; S.arg = r.order_no; renderNav(); showOrder(r.order_no);
@@ -1533,7 +1854,7 @@ function showMore() {
     '<div class="row tap" onclick="showPromises()"><div>Our six promises<div class="sub">What every client can expect. Share it on WhatsApp</div></div></div>' +
     (canInstallHere() ? (isInstalled() ? '<div class="row"><div>App<div class="sub">Installed on this phone</div></div><span class="pill gold">&#10003;</span></div>' : '<div class="row tap" onclick="installApp()"><div>Install the app<div class="sub">Put Nemak’s Hub on this phone’s home screen</div></div><span class="pill gold">Get</span></div>') + (isStaff() ? '<div class="row tap" onclick="shareInvite()"><div>Invite someone to the app<div class="sub">Sends the install link on WhatsApp. Give the PIN separately</div></div></div>' : '') : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 4.7 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 4.8 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
 }
 
@@ -1948,7 +2269,7 @@ function shareInvite() {
   if (navigator.share) return navigator.share({ title: 'Nemak\u2019s Hub', text: t }).catch(function () {});
   window.open('https://wa.me/?text=' + encodeURIComponent(t), '_blank');
 }
-if (canInstallHere() && !IN_GAS && 'serviceWorker' in navigator && location.protocol === 'https:') {
+if (canInstallHere() && !IN_GAS && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
 }
 
@@ -1957,7 +2278,13 @@ if (canInstallHere() && !IN_GAS && 'serviceWorker' in navigator && location.prot
   if (/[?&]install=1/.test(location.search) && canInstallHere() && !isInstalled()) setTimeout(function () { installApp(true); }, 1200);
   S.token = store.get('nh_token');
   if (!S.token) return showLogin();
-  api('whoAmI', S.token).then(function (u) { S.user = u; go('home'); }).catch(function () { showLogin(); });
+  refreshOutboxCount();
+  api('whoAmI', S.token).then(function (u) { S.user = u; store.set('nh_user', JSON.stringify(u)); go('home'); flushOutbox(); })
+    .catch(function (e) {
+      var u = null; try { u = JSON.parse(store.get('nh_user') || 'null'); } catch (x) {}
+      if (e.offline && u) { S.user = u; return go('home'); }
+      showLogin();
+    });
 })();
 </script>
 </body>
