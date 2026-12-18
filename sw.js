@@ -1,7 +1,7 @@
 /* Nemak's Hub service worker: lets phones install the app and opens it fast.
    The app page is always fetched fresh when there is internet (so updates arrive at once);
    the saved copy is used only when the network is slow or down. Google (data) calls are never touched. */
-var CACHE = 'nh-shell-v3';
+var CACHE = 'nh-shell-v4';
 var CDN = /^https:\/\/(fonts\.googleapis\.com|fonts\.gstatic\.com|cdnjs\.cloudflare\.com)\//;
 var SHELL = ['./', 'promises.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 
@@ -34,7 +34,7 @@ self.addEventListener('fetch', function (e) {
     e.respondWith(new Promise(function (resolve) {
       var done = false;
       var fallback = function () { caches.match('./').then(function (r) { if (!done && r) { done = true; resolve(r); } }); };
-      var timer = setTimeout(fallback, 4000);
+      var timer = setTimeout(fallback, 7000);
       fetch(req).then(function (res) {
         clearTimeout(timer);
         if (res.ok && url.pathname.replace(/\/$/, '/index.html').endsWith('/index.html')) {
