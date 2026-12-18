@@ -463,6 +463,12 @@
   .mp-ok, .mp-no { width: 56px; height: 56px; margin: 4px auto 12px; border-radius: 50%; display: grid; place-items: center; font-size: 28px; font-weight: 700; }
   .mp-ok { background: rgba(95,191,119,.16); color: #5FBF77; }
   .mp-no { background: rgba(226,109,90,.16); color: #EE8B7B; }
+  @media print {
+    body.print-pack { background: #fff !important; }
+    body.print-pack * { visibility: hidden !important; }
+    body.print-pack #packpage, body.print-pack #packpage * { visibility: visible !important; }
+    body.print-pack #packpage { position: absolute; left: 0; top: 0; width: 100%; border-radius: 0; }
+  }
 </style>
 </head>
 <body>
@@ -496,7 +502,7 @@ function api(fn) {
     return p;
   }
   var quiet = fn === 'draftMessage' || fn === 'readMpesa' || fn === 'login' || fn === 'logout';
-  if (!quiet) RCACHE = {};   // a change: forget cached reads
+  if (!quiet) { RCACHE = {}; OFF.lastWrite = Date.now(); }   // a change: forget cached reads
   var op = quiet ? '' : newOp();
   if (QUEUE_OK[fn] && noNet()) return enqueue(fn, args, op);
   return call(fn, args, op).then(function (r) {
@@ -526,7 +532,9 @@ var ONLINE_ONLY_MSG = {
   requestPayout: 'Payouts need the internet, so both of you see the same list.',
   decidePayout: 'Approving a payout needs the internet.',
   markPayoutPaid: 'Recording a payout needs the internet.',
-  cancelPayout: 'Cancelling a payout needs the internet.'
+  cancelPayout: 'Cancelling a payout needs the internet.',
+  saveQc: 'The quality check needs the internet.', logAdjustment: 'Logging an adjustment needs the internet.',
+  saveFeedback: 'Saving feedback needs the internet.', saveCashUp: 'The cash-up needs the internet, so it checks the latest payments.'
 };
 var QUEUED_NOTE = 'Saved on this phone. It sends by itself when you\u2019re back online.';
 var OFF = { down: false, syncing: false, count: 0, errors: 0, map: {}, seq: 0 };
@@ -585,7 +593,7 @@ function readThrough(fn, args) {
   if (noNet()) return fromSaved(fn, args, key);
   var net = call(fn, args).then(function (r) { saveRead(key, r, fn); OFF.savedView = false; renderNetbar(); return r; },
     function (e) { if (e.offline) return fromSaved(fn, args, key); throw e; });
-  if (!OFF.down) return net;
+  if (!OFF.down) return instant(fn, args, key, net);
   // The last try had no signal: show the saved copy after 2.5 s rather than keep people waiting.
   return new Promise(function (resolve, reject) {
     var settled = false;
@@ -594,6 +602,23 @@ function readThrough(fn, args) {
       if (settled) return;
       DB.get('reads', key).then(function (hit) { if (hit && !settled) { settled = true; resolve(savedAnswer(hit)); } });
     }, 2500);
+  });
+}
+/* Speed: a screen opened before shows its saved copy at once, while the fresh answer loads. If anything
+   changed, the screen quietly redraws (never while someone is typing or a panel is open). */
+var INSTANT = /^(getHome|getOrder|getClient|listOrders|listClients|getBoard|getProfit|getMonthPack|getFittings|listPayouts|getOrderOptions|getTemplates|listUnmatched)$/;
+function instant(fn, args, key, net) {
+  if (!INSTANT.test(fn)) return net;
+  return DB.get('reads', key).then(function (hit) {
+    if (!hit || hit.t <= (OFF.lastWrite || 0) || Date.now() - hit.t > 12 * 3600e3) return net;
+    var here = S.view + '|' + S.arg, rk = fn + JSON.stringify(args), old = JSON.stringify(hit.v);
+    net.then(function (fresh) {
+      if (JSON.stringify(fresh) === old) return;
+      RCACHE[rk] = { t: Date.now(), p: Promise.resolve(fresh) };
+      var typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+      if (S.view + '|' + S.arg === here && !$('overlay').innerHTML && !typing && OFF.lastWrite < hit.t) go(S.view, S.arg, 'quiet');
+    }).catch(function () {});
+    return hit.v;
   });
 }
 function saveRead(key, v, fn) {
@@ -930,7 +955,7 @@ function renderNav() {
 }
 
 var TABS = { home: 1, clients: 1, orders: 1, more: 1 };
-var VIEW_NAMES = { payouts: 'Payouts', board: 'Overview', home: 'Home', clients: 'Clients', client: 'Client', orders: 'Orders', order: 'Order', more: 'More',
+var VIEW_NAMES = { profit: 'Profit', fittings: 'Fittings', cashup: 'Cash-up', pack: 'Report', payouts: 'Payouts', board: 'Overview', home: 'Home', clients: 'Clients', client: 'Client', orders: 'Orders', order: 'Order', more: 'More',
   measure: 'Measurements', 'client-form': 'Client', 'order-form': 'Order', pay: 'Payment', unmatched: 'Payments' };
 function go(view, arg, back) {
   S.stack = S.stack || [];
@@ -953,6 +978,10 @@ function go(view, arg, back) {
   if (view === 'more') return showMore();
   if (view === 'board') return showBoardScreen();
   if (view === 'payouts') return showPayouts();
+  if (view === 'profit') return showProfit(arg);
+  if (view === 'fittings') return showFittings(arg);
+  if (view === 'cashup') return showCashUp(arg);
+  if (view === 'pack') return showPack(arg);
 }
 
 function goBack() {
@@ -1114,7 +1143,7 @@ function showHome() {
     S.todo = h.todo;
     var todo = h.todo.map(function (t, i) {
       var pill = t.kind === 'birthday' ? '<span class="pill gold">🎂 Today</span>' : t.kind === 'message' ? '<span class="pill gold">WhatsApp</span>' : t.kind === 'measure' ? '<span class="pill gold">Measure</span>' :
-        t.kind === 'unmatched' ? '<span class="pill red">Match</span>' : t.urgent ? '<span class="pill red">' + (/^Late:/.test(t.title) ? 'Late' : 'Late fee') + '</span>' : '<span class="pill">Open</span>';
+        t.kind === 'unmatched' ? '<span class="pill red">Match</span>' : t.kind === 'cashup' ? '<span class="pill gold">Cash-up</span>' : t.kind === 'fittings' ? '<span class="pill gold">Fittings</span>' : t.urgent ? '<span class="pill red">' + (/^Late:/.test(t.title) ? 'Late' : 'Late fee') + '</span>' : '<span class="pill">Open</span>';
       return '<div class="row tap" onclick="doTodo(' + i + ')"><div>' + esc(t.title) +
         '<div class="sub">' + esc(t.who) + (t.order_no ? ' &middot; ' + esc(t.order_no) : '') + '</div></div>' + pill + '</div>';
     }).join('');
@@ -1204,6 +1233,8 @@ function doTodo(i) {
   if (t.kind === 'message') return openMessage(t.order_no, t.msg);
   if (t.kind === 'measure') return go('measure', t.client_id);
   if (t.kind === 'payouts') return go('payouts');
+  if (t.kind === 'cashup') return go('cashup', t.day);
+  if (t.kind === 'fittings') return go('fittings');
   if (t.kind === 'birthday') return openBirthday(t.client_id);
   if (t.kind === 'unmatched') { (S.stack = S.stack || []).push({ view: S.view, arg: S.arg }); S.view = 'unmatched'; S.arg = null; S.anim = 'push'; renderNav(); return showAssign(t.payment_id); }
   go('order', t.order_no);
@@ -1255,6 +1286,10 @@ function showClient(id) {
     }).join('') + '</div>' : '<div class="sub" style="padding:0 4px">No photos yet.</div>';
     app('<main>' +
       '<header style="padding:18px 4px 8px"><div><h1>' + esc(c.name) + '</h1><div class="sub">' + esc(c.client_id) + ' &middot; ' + esc(c.line) + ' &middot; ' + esc(c.source) + (c.birthday ? ' &middot; 🎂 ' + fmtBirthday(c.birthday) : '') + '</div></div></header>' +
+      (r.referrer || (r.referrals && r.referrals.length) ? '<div class="list">' +
+        (r.referrer ? '<div class="row tap" onclick="go(\'client\',\'' + esc(r.referrer.client_id) + '\')"><div class="sub">Referred by</div><div>' + esc(r.referrer.name) + '</div></div>' : '') +
+        (r.referrals.length ? '<div class="row"><div class="sub">Clients they referred</div><div style="text-align:right"><b>' + r.referrals.length + '</b><div class="sub">' + r.referrals.map(function (x) { return esc(x.name); }).join(', ') + '</div></div></div>' : '') +
+        '</div>' : '') +
       '<div class="btn-row"><a class="btn ghost" style="text-align:center;text-decoration:none" href="' + wa + '" target="_blank">WhatsApp</a>' +
       '<button class="btn ghost" onclick="go(\'client-form\',\'' + esc(c.client_id) + '\')">Edit</button></div>' +
       '<div class="btn-row"><button class="btn" onclick="go(\'measure\',\'' + esc(c.client_id) + '\')">Measure</button>' +
@@ -1289,7 +1324,9 @@ function showClientForm(id) {
     '<label>WhatsApp number</label><input id="f-wa" inputmode="tel" value="' + esc(c ? phoneLocal(c.whatsapp) : '') + '" placeholder="0712 345 678">' +
     '<label>Other numbers they pay from (optional)</label><input id="f-mpesa" inputmode="tel" value="' + esc(others) + '" placeholder="Separate with commas">' +
     '<label>Line</label><select id="f-line"><option value="">Choose</option>' + opt(['Men', 'Women'], c ? c.line : '') + '</select>' +
-    '<label>How they found us</label><select id="f-source">' + opt(['WhatsApp', 'Instagram', 'TikTok', 'Email', 'Referral', 'Walk-in', 'Other'], c ? c.source : 'WhatsApp') + '</select>' +
+    '<label>How they found us</label><select id="f-source" onchange="refToggle()">' + opt(['WhatsApp', 'Instagram', 'TikTok', 'Email', 'Referral', 'Walk-in', 'Other'], c ? c.source : 'WhatsApp') + '</select>' +
+    '<div id="f-ref-wrap" style="display:' + (c && c.source === 'Referral' ? 'block' : 'none') + '"><label>Who referred them?</label>' +
+    '<input id="f-ref" list="f-ref-list" autocomplete="off" placeholder="Start typing the client\u2019s name" value="' + esc(S.client && c && S.client.referrer ? S.client.referrer.name + ' \u00b7 ' + S.client.referrer.client_id : '') + '"><datalist id="f-ref-list"></datalist></div>' +
     birthdayFields(c ? c.birthday : '') +
     '<label>Notes (optional)</label><textarea id="f-notes">' + esc(c ? c.notes : '') + '</textarea>' +
     '<div class="check"><input type="checkbox" id="f-consent"' + (c && c.consent_at ? ' checked disabled' : '') + '><div>The client agrees that House of Nemak&#8217;s keeps their contact details and measurements to make their clothes.</div></div>' +
@@ -1323,11 +1360,20 @@ function fmtBirthday(b) {
   return m ? Number(m[2]) + ' ' + MONTHS[Number(m[1]) - 1] : '';
 }
 
+function refToggle() {
+  var on = $('f-source').value === 'Referral';
+  $('f-ref-wrap').style.display = on ? 'block' : 'none';
+  if (on && !$('f-ref-list').children.length) api('listClients', S.token, '').then(function (rows) {
+    $('f-ref-list').innerHTML = rows.map(function (c) { return '<option value="' + esc(c.name + ' \u00b7 ' + c.client_id) + '">'; }).join('');
+  }).catch(function () {});
+}
 function saveClientForm(id) {
   var btn = $('f-save');
+  if ($('f-source').value === 'Referral' && $('f-ref').value.trim() && !/CL-\d+/.test($('f-ref').value)) return toast('Pick the person who referred them from the list.', true);
   var data = {
     client_id: id || '', name: $('f-name').value, whatsapp: $('f-wa').value, mpesa_numbers: $('f-mpesa').value,
     line: $('f-line').value, source: $('f-source').value, notes: $('f-notes').value,
+    referred_by: $('f-source').value === 'Referral' ? ((/CL-\d+/.exec($('f-ref').value) || [''])[0]) : '',
     consent: $('f-consent').checked, photo_consent: $('f-photo').checked,
     birthday: birthdayValue()
   };
@@ -1572,7 +1618,8 @@ function showOrder(no, offerQuote) {
       '<header style="padding:18px 4px 8px"><div style="flex:1"><h1>' + esc(o.order_no) + ' &middot; ' + esc(o.garment_type) + (o.quantity > 1 ? ' x' + o.quantity : '') + '</h1>' +
       '<div class="sub"><a href="#" onclick="go(\'client\',\'' + esc(r.client.client_id) + '\');return false">' + esc(r.client.name) + '</a> &middot; ' + esc(o.category) + '</div></div>' + stagePill(o) + '</header>' +
       (o.stage === 'Cancelled' ? '<div class="card" style="border-color:var(--danger)">Cancelled: ' + esc(o.cancel_reason) + '</div>' : '') +
-      (next ? '<button class="btn" onclick="moveStage(\'' + esc(next) + '\')">Mark: ' + esc(next) + '</button>' : '') +
+      (next === 'Ready for collection' && !r.qc.done_at ? '<button class="btn" onclick="openQc()">Quality check, then mark ready</button>' :
+        next ? '<button class="btn" onclick="moveStage(\'' + esc(next) + '\')">Mark: ' + esc(next) + '</button>' : '') +
       lateFeeBanner(o) +
       '<div class="list" style="margin-top:14px">' +
       '<div class="row"><div class="sub">Price</div><div>' + kes(o.agreed_price) + (o.quantity > 1 ? ' <span class="sub">(' + o.quantity + ' x ' + kes(o.unit_price) + ')</span>' : '') + '</div></div>' +
@@ -1602,6 +1649,7 @@ function showOrder(no, offerQuote) {
       (r.books_waiting ? '<div class="sub" style="padding:8px 4px">' + r.books_waiting + ' item(s) waiting to go to Zoho Books (Arthur sends or exports them).</div>' : '') +
       etimsSection(r) +
       docsSection(o) +
+      qcSection(r) + feedbackSection(r) + adjustSection(r) + profitSection(r) +
       '<h2 style="margin-left:4px">Messages</h2><div class="list">' +
       msgBtn('quote', 'Quote') +
       (o.stage === 'Quoted' && o.paid < o.deposit_due ? msgBtn('deposit_reminder', 'Deposit reminder') : '') +
@@ -1721,7 +1769,7 @@ function doStage(no, stage, note) {
     showOrder(no);
     if (stage === 'Ready for collection') setTimeout(function () { openMessage(no, 'ready'); }, 600);
     if (stage === 'Collected') setTimeout(function () { openMessage(no, 'thanks'); }, 600);
-  }).catch(fail);
+  }).catch(function (e) { if (/QC_NEEDED/.test(e.message)) return openQc(); fail(e); });
 }
 
 /* ---------- WhatsApp: Nelly reads, taps Open WhatsApp, then presses Send in WhatsApp ---------- */
@@ -1961,10 +2009,278 @@ function showMore() {
     '<div class="row tap" onclick="showPromises()"><div>Our six promises<div class="sub">What every client can expect. Share it on WhatsApp</div></div></div>' +
     (canInstallHere() ? (isInstalled() ? '<div class="row"><div>App<div class="sub">Installed on this phone</div></div><span class="pill gold">&#10003;</span></div>' : '<div class="row tap" onclick="installApp()"><div>Install the app<div class="sub">Put Nemak’s Hub on this phone’s home screen</div></div><span class="pill gold">Get</span></div>') + (isStaff() ? '<div class="row tap" onclick="shareInvite()"><div>Invite someone to the app<div class="sub">Sends the install link on WhatsApp. Give the PIN separately</div></div></div>' : '') : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'board\')"><div>Business overview<div class="sub">Money in, orders, promises kept, the workroom</div></div><span class="pill gold">Open</span></div>' : '') +
+    (isStaff() ? '<div class="row tap" onclick="go(\'pack\')"><div>Monthly report<div class="sub">One page: sales, profit, who owes us, promises kept. Share or print</div></div><span class="pill gold">Open</span></div>' : '') +
+    (isStaff() ? '<div class="row tap" onclick="go(\'profit\')"><div>Profit<div class="sub">What each order made after the tailor, fabric and adjustments</div></div><span class="pill gold">Open</span></div>' : '') +
+    (isStaff() ? '<div class="row tap" onclick="go(\'fittings\')"><div>Fitting calendar<div class="sub">Who is coming in this week, with one-tap reminders</div></div><span class="pill gold">Open</span></div>' : '') +
+    (isStaff() ? '<div class="row tap" onclick="go(\'cashup\')"><div>Cash-up<div class="sub">End of day: count the Till and cash against what was recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'payouts\')"><div>Payouts<div class="sub">Pay tailors and suppliers: requested, approved by the other, paid, recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 4.11 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 4.13 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
+}
+
+/* ================= Week 4.13: quality check, profit, adjustments, feedback, fittings, cash-up, monthly report ================= */
+function pct(n) { return (Number(n) || 0).toFixed(1).replace(/\.0$/, '') + '%'; }
+function shiftMonth(m, d) { var y = +m.slice(0, 4), mo = +m.slice(5) - 1 + d; y += Math.floor(mo / 12); mo = ((mo % 12) + 12) % 12; return y + '-' + String(mo + 1).padStart(2, '0'); }
+function monthName(m) { return MONTHS[+m.slice(5) - 1] + ' ' + m.slice(0, 4); }
+function isoAdd(iso, n) { var d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }
+function todayIso() { var d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); }
+function line2(k, v, style) { return '<div class="row"><div class="sub">' + k + '</div><div style="text-align:right' + (style ? ';' + style : '') + '">' + v + '</div></div>'; }
+function navBar(label, prev, next) {
+  return '<div class="cards" style="grid-template-columns:auto 1fr auto;align-items:center;margin:4px 0 12px">' +
+    '<button class="chip" onclick="' + prev + '" aria-label="Previous">&#8249;</button><div style="text-align:center;font-weight:600">' + label + '</div>' +
+    '<button class="chip" onclick="' + next + '" aria-label="Next">&#8250;</button></div>';
+}
+function onlineOnly(fn) { return function (e) { if (e && e.offline) toast(ONLINE_ONLY_MSG[fn] || 'This needs the internet.', true); else fail(e); }; }
+
+/* --- Order page: profit, quality check, adjustments, client feedback --- */
+function profitSection(r) {
+  var c = r.costing; if (!c || S.user.role === 'TAILOR') return '';
+  var good = c.margin >= 40, ok = c.margin >= 25;
+  return '<h2 style="margin-left:4px">Profit on this order</h2><div class="list">' +
+    line2('Price' + (c.late_fee ? ' + late fee' : ''), kes(c.income)) +
+    line2('Tailor (piece rate' + (c.rate ? ' ' + kes(c.rate) : '') + ')', '&minus; ' + kes(c.tailor)) +
+    line2('Fabric and materials', '&minus; ' + kes(c.materials)) +
+    (c.adjustments ? line2('Adjustments', '&minus; ' + kes(c.adjustments)) : '') +
+    '<div class="row"><div><b>Profit</b></div><div style="text-align:right"><b>' + kes(c.profit) + '</b> <span class="pill ' + (good ? 'gold' : ok ? '' : 'red') + '">' + pct(c.margin) + '</span></div></div>' +
+    '</div>' + (c.warnings.length ? '<div class="sub" style="padding:8px 4px 0">' + c.warnings.map(esc).join('<br>') + '</div>' : '');
+}
+function qcSection(r) {
+  var o = r.order;
+  if (o.stage === 'Cancelled' || o.stage === 'Quoted') return '';
+  if (r.qc.done_at) {
+    return '<h2 style="margin-left:4px">Quality check</h2><div class="list"><div class="row"><div>Passed<div class="sub">' + esc(r.qc.done_by) + ' &middot; ' + fmtDateTime(r.qc.done_at) +
+      (r.qc.note ? ' &middot; ' + esc(r.qc.note) : '') + '</div></div><span class="pill gold">&#10003;</span></div></div>';
+  }
+  return '';
+}
+function openQc() {
+  var r = S.order;
+  sheet('<h3 class="sheet-title">Quality check: ' + esc(r.order.order_no) + '</h3><p class="sheet-text">Tick each one only when it is true. The order can be marked ready after this.</p>' +
+    r.qc.checks.map(function (c) { return '<div class="check"><input type="checkbox" class="qc-box" value="' + esc(c.key) + '" id="qc-' + esc(c.key) + '"><label for="qc-' + esc(c.key) + '" style="margin:0">' + esc(c.label) + '</label></div>'; }).join('') +
+    '<label>Note (optional)</label><input id="qc-note" placeholder="e.g. Button replaced, sleeves re-pressed">' +
+    '<label class="btn ghost" style="display:block;text-align:center">Add a photo of the finished piece (optional)<input type="file" accept="image/*" capture="environment" style="display:none" onchange="qcPhoto(this)"></label>' +
+    '<div id="qc-err" class="field-err"></div>' +
+    '<button class="btn" id="qc-go" onclick="qcSave()">Passed: mark it ready</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function qcPhoto(input) {
+  var file = input.files && input.files[0]; if (!file) return;
+  var r = S.order, reader = new FileReader();
+  reader.onload = function () {
+    var img = new Image();
+    img.onload = function () {
+      var scale = Math.min(1, 1600 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      toast('Uploading photo...');
+      api('uploadPhoto', S.token, { client_id: r.client.client_id, set_id: (r.measurements || {}).set_id || '', kind: 'finished', caption: r.order.order_no + ' finished', dataUrl: cv.toDataURL('image/jpeg', 0.82) })
+        .then(function () { toast('Photo saved'); }).catch(fail);
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+function qcSave() {
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('.qc-box')), b = $('qc-go');
+  var ticked = boxes.filter(function (x) { return x.checked; }).map(function (x) { return x.value; });
+  if (ticked.length < boxes.length) { $('qc-err').textContent = 'Every box must be ticked. If something isn\u2019t right yet, fix it first.'; return; }
+  var no = S.order.order.order_no;
+  b.disabled = true; b.textContent = 'Saving\u2026';
+  api('saveQc', S.token, no, ticked, $('qc-note').value).then(function () {
+    closeSheet(); toast('Quality check passed');
+    var st = S.order.order.stage;
+    if (st !== 'Ready for collection' && st !== 'Collected') doStage(no, 'Ready for collection', ''); else showOrder(no);
+  }).catch(function (e) { b.disabled = false; b.textContent = 'Passed: mark it ready'; $('qc-err').textContent = e.message; });
+}
+function adjustSection(r) {
+  var o = r.order;
+  if (o.stage === 'Quoted' || o.stage === 'Cancelled') return '';
+  var list = r.adjustments.map(function (a) {
+    return '<div class="row"><div>' + esc(a.reason) + (a.note ? '<div class="sub">' + esc(a.note) + '</div>' : '') +
+      '<div class="sub">' + fmtDate(String(a.done_at).slice(0, 10)) + ' &middot; ' + esc(a.done_by) + ' &middot; ' + esc(a.free) + '</div></div><div>' + kes(a.cost) + '</div></div>';
+  }).join('');
+  return '<h2 style="margin-left:4px">Adjustments</h2>' + (list ? '<div class="list">' + list + '</div>' : '<div class="sub" style="padding:0 4px">None. Free adjustments for ' + r.adjust_days + ' days after collection (promise 4).</div>') +
+    '<button class="btn ghost" onclick="openAdjust()">Log an adjustment</button>';
+}
+function openAdjust() {
+  var r = S.order;
+  sheet('<h3 class="sheet-title">Log an adjustment</h3><p class="sheet-text">Record every adjustment, even free ones, so we can see what causes repeat work.</p>' +
+    '<label>Reason</label><select id="aj-r">' + r.adj_reasons.map(function (x) { return '<option>' + esc(x) + '</option>'; }).join('') + '</select>' +
+    '<label>What it cost us (KES, 0 if nothing)</label><input id="aj-c" inputmode="numeric" value="0">' +
+    '<label>What was done</label><input id="aj-n" placeholder="e.g. Took in the waist by 1 inch">' +
+    '<div id="aj-err" class="field-err"></div><button class="btn" id="aj-go" onclick="adjSave()">Save adjustment</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function adjSave() {
+  var b = $('aj-go'), no = S.order.order.order_no; b.disabled = true;
+  api('logAdjustment', S.token, no, { reason: $('aj-r').value, cost: $('aj-c').value, note: $('aj-n').value })
+    .then(function () { closeSheet(); toast('Adjustment saved'); showOrder(no); })
+    .catch(function (e) { b.disabled = false; $('aj-err').textContent = e.message; });
+}
+function feedbackSection(r) {
+  var o = r.order, f = r.feedback;
+  if (o.stage !== 'Collected') return '';
+  if (f.rating) {
+    return '<h2 style="margin-left:4px">Client feedback</h2><div class="list"><div class="row"><div>' + stars(f.rating) + (f.note ? '<div class="sub">' + esc(f.note) + '</div>' : '') +
+      '<div class="sub">' + fmtDate(String(f.at).slice(0, 10)) + '</div></div><button class="chip" onclick="openFeedback()">Change</button></div></div>';
+  }
+  return '<h2 style="margin-left:4px">Client feedback</h2><div class="list">' +
+    '<div class="row tap" onclick="openMessage(\'' + esc(o.order_no) + '\',\'feedback\')"><div>Ask how it feels (1 to 5)<div class="sub">' + (r.sent.feedback ? 'Sent ' + fmtDate(r.sent.feedback) : 'Not sent') + '</div></div><span class="pill gold">WhatsApp</span></div>' +
+    '<div class="row tap" onclick="openFeedback()"><div>Record their answer</div><span class="pill">Open</span></div></div>';
+}
+function stars(n) { var s = ''; for (var i = 1; i <= 5; i++) s += '<span style="color:' + (i <= n ? 'var(--gold)' : 'var(--muted)') + ';font-size:20px">&#9733;</span>'; return s; }
+function openFeedback() {
+  var f = S.order.feedback; S.fbRate = f.rating || 0;
+  sheet('<h3 class="sheet-title">Client feedback</h3><p class="sheet-text">What did they reply? 5 = loved it.</p>' +
+    '<div id="fb-stars" style="display:flex;gap:10px;justify-content:center;margin:10px 0">' + [1, 2, 3, 4, 5].map(function (i) {
+      return '<button class="chip" style="font-size:18px;min-width:48px" onclick="fbPick(' + i + ')" id="fb-' + i + '">' + i + '</button>'; }).join('') + '</div>' +
+    '<label>Their words (optional)</label><textarea id="fb-n">' + esc(f.note || '') + '</textarea><div id="fb-err" class="field-err"></div>' +
+    '<button class="btn" onclick="fbSave()">Save feedback</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+  if (S.fbRate) fbPick(S.fbRate);
+}
+function fbPick(n) { S.fbRate = n; for (var i = 1; i <= 5; i++) { var b = $('fb-' + i); if (b) { b.style.background = i === n ? 'var(--gold)' : ''; b.style.color = i === n ? '#111' : ''; } } }
+function fbSave() {
+  var no = S.order.order.order_no;
+  if (!S.fbRate) { $('fb-err').textContent = 'Choose 1 to 5.'; return; }
+  api('saveFeedback', S.token, no, S.fbRate, $('fb-n').value).then(function () { closeSheet(); toast('Feedback saved'); showOrder(no); })
+    .catch(function (e) { $('fb-err').textContent = e.message; });
+}
+
+/* --- Profit by month --- */
+function showProfit(m) {
+  m = m || todayIso().slice(0, 7); S.arg = m;
+  loading('profit:' + m);
+  api('getProfit', S.token, m).then(function (p) {
+    var t = p.totals;
+    var grp = function (rows) {
+      return rows.length ? '<div class="list">' + rows.map(function (x) {
+        return '<div class="row"><div>' + esc(x.name) + '<div class="sub">' + x.pieces + ' piece' + (x.pieces === 1 ? '' : 's') + ' &middot; sold ' + kes(x.income) + '</div></div>' +
+          '<div style="text-align:right">' + kes(x.profit) + '<div class="sub">' + pct(x.margin) + '</div></div></div>'; }).join('') + '</div>' : '<div class="sub" style="padding:0 4px">Nothing yet.</div>';
+    };
+    app('<main><h2 style="margin-left:4px">Profit</h2>' + navBar(monthName(p.month), "go('profit','" + shiftMonth(p.month, -1) + "','quiet')", "go('profit','" + shiftMonth(p.month, 1) + "','quiet')") +
+      '<div class="sub" style="padding:0 4px 10px">Orders collected this month: price (and late fees) less the tailor\u2019s piece rate, fabric and materials, and adjustments.</div>' +
+      '<div class="cards"><div class="card"><div class="sub">Profit</div><div class="big" style="font-size:21px">' + kes(t.profit) + '</div><div class="sub">' + pct(t.margin) + ' margin</div></div>' +
+      '<div class="card"><div class="sub">Sold (collected)</div><div class="big" style="font-size:21px">' + kes(t.income) + '</div><div class="sub">' + t.orders + ' order' + (t.orders === 1 ? '' : 's') + '</div></div></div>' +
+      '<div class="list" style="margin-top:12px">' + line2('Tailors (piece rates)', kes(t.tailor)) + line2('Fabric and materials', kes(t.materials)) + line2('Adjustments', kes(t.adjustments)) + '</div>' +
+      (p.warnings ? '<div class="sub" style="padding:8px 4px">' + p.warnings + ' order(s) are missing a piece rate or fabric cost, so their profit looks higher than it is.</div>' : '') +
+      '<h2 style="margin-left:4px">By garment</h2>' + grp(p.byGarment) +
+      '<h2 style="margin-left:4px">Lowest margin first</h2>' + (p.orders.length ? '<div class="list">' + p.orders.map(function (o) {
+        return '<div class="row tap" onclick="go(\'order\',\'' + esc(o.order_no) + '\')"><div>' + esc(o.order_no) + ' &middot; ' + esc(o.garment_type) + '<div class="sub">' + esc(o.client_name) + '</div></div>' +
+          '<div style="text-align:right">' + kes(o.profit) + '<div class="sub"' + (o.margin < 25 ? ' style="color:var(--danger)"' : '') + '>' + pct(o.margin) + '</div></div></div>'; }).join('') + '</div>' : '<div class="sub" style="padding:0 4px">No orders collected in ' + monthName(p.month) + '.</div>') +
+      '<h2 style="margin-left:4px">Top clients</h2>' + grp(p.byClient) + '</main>');
+  }).catch(fail);
+}
+
+/* --- Fitting calendar --- */
+function showFittings(from) {
+  from = from || todayIso(); S.arg = from;
+  loading('fittings:' + from);
+  api('getFittings', S.token, from, 7).then(function (f) {
+    var days = '';
+    for (var i = 0; i < 7; i++) {
+      var d = isoAdd(f.from, i), items = f.fittings.filter(function (x) { return x.date === d; });
+      var label = new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
+      days += '<h2 style="margin-left:4px;font-size:17px">' + (d === f.today ? 'Today &middot; ' : '') + label + '</h2>' +
+        (items.length ? '<div class="list">' + items.map(fitRow).join('') + '</div>' : '<div class="sub" style="padding:0 4px 6px">No fittings.</div>');
+    }
+    app('<main><h2 style="margin-left:4px">Fitting calendar</h2>' +
+      navBar(fmtDate(f.from) + ' &ndash; ' + fmtDate(f.to), "go('fittings','" + isoAdd(f.from, -7) + "','quiet')", "go('fittings','" + isoAdd(f.from, 7) + "','quiet')") +
+      (f.missed.length ? '<h2 style="margin-left:4px;color:var(--danger)">Missed: set a new date</h2><div class="list">' + f.missed.map(fitRow).join('') + '</div>' : '') +
+      days + '<div class="sub" style="padding:10px 4px">Set or move a fitting on the order page (Next fitting). A reminder appears on Home the day before.</div></main>');
+  }).catch(fail);
+}
+function fitRow(x) {
+  return '<div class="row"><div class="tap" style="flex:1" onclick="go(\'order\',\'' + esc(x.order_no) + '\')">' + esc(x.client_name) +
+    '<div class="sub">' + esc(x.order_no) + ' &middot; ' + esc(x.garment_type) + (x.tailor ? ' &middot; ' + esc(x.tailor) : '') + ' &middot; ' + fmtDate(x.date) + '</div></div>' +
+    (x.reminded ? '<span class="pill gold">Reminded</span>' : '<button class="chip" onclick="openMessage(\'' + esc(x.order_no) + '\',\'fitting\')">Remind</button>') + '</div>';
+}
+
+/* --- Daily cash-up --- */
+function showCashUp(day) {
+  day = day || todayIso(); S.arg = day;
+  loading('cashup:' + day);
+  api('getCashUp', S.token, day).then(function (c) {
+    S.cashup = c;
+    var s = c.saved, val = function (k, e) { return s ? s[k] : (c.expected[e] ? '' : '0'); };
+    var form = c.can_save ? '<h2 style="margin-left:4px">What you counted</h2>' +
+      '<label>Till: total on the M-Pesa statement for the day</label><input id="cu-till" inputmode="numeric" value="' + esc(val('till_counted', 'Till')) + '" placeholder="' + c.expected.Till + '">' +
+      '<label>Cash in hand</label><input id="cu-cash" inputmode="numeric" value="' + esc(val('cash_counted', 'Cash')) + '" placeholder="' + c.expected.Cash + '">' +
+      '<label>Bank: received in the account</label><input id="cu-bank" inputmode="numeric" value="' + esc(val('bank_counted', 'Bank')) + '" placeholder="' + c.expected.Bank + '">' +
+      '<label>Note (needed if anything is different)</label><input id="cu-note" value="' + esc(s ? s.note : '') + '" placeholder="e.g. KES 500 paid but not yet recorded">' +
+      '<div id="cu-err" class="field-err"></div><button class="btn" id="cu-go" onclick="cashUpSave()">' + (s ? 'Save again' : 'Save cash-up') + '</button>' : '';
+    app('<main><h2 style="margin-left:4px">Cash-up</h2>' +
+      navBar(fmtDate(c.day) + (c.day === c.today ? ' (today)' : ''), "go('cashup','" + isoAdd(c.day, -1) + "','quiet')", c.day < c.today ? "go('cashup','" + isoAdd(c.day, 1) + "','quiet')" : "toast('That day has not happened yet')") +
+      (s ? '<div class="card" style="border-color:' + (Number(s.difference) ? 'var(--danger)' : 'var(--gold)') + '"><b>' + (Number(s.difference) ? 'Difference: ' + kes(s.difference) : 'Balanced') + '</b>' +
+        '<div class="sub">Done by ' + esc(s.done_by) + ' &middot; ' + fmtDateTime(s.done_at) + (s.note ? ' &middot; ' + esc(s.note) : '') + '</div></div>' : '') +
+      '<h2 style="margin-left:4px">Recorded in the app</h2><div class="list">' + line2('Till (M-Pesa)', kes(c.expected.Till)) + line2('Cash', kes(c.expected.Cash)) + line2('Bank', kes(c.expected.Bank)) +
+      '<div class="row"><div><b>Total</b></div><div><b>' + kes(c.total) + '</b></div></div></div>' +
+      (c.unmatched ? '<div class="card tap" style="border-color:var(--danger);margin-top:10px" onclick="go(\'unmatched\')"><b>' + c.unmatched + ' payment(s) not matched to an order</b><div class="sub">Match them first so every shilling has an order.</div></div>' : '') +
+      form +
+      '<h2 style="margin-left:4px">Payments that day</h2>' + (c.payments.length ? '<div class="list">' + c.payments.map(function (p) {
+        return '<div class="row' + (p.order_no ? ' tap" onclick="go(\'order\',\'' + esc(p.order_no) + '\')"' : '"') + '><div>' + esc(p.who) +
+          '<div class="sub">' + esc(p.channel) + (p.code ? ' ' + esc(p.code) : '') + (p.time ? ' &middot; ' + esc(p.time) : '') + ' &middot; ' + esc(p.order_no || 'not matched') + '</div></div><div>' + kes(p.amount) + '</div></div>'; }).join('') + '</div>'
+        : '<div class="sub" style="padding:0 4px">No payments recorded.</div>') + '</main>');
+  }).catch(fail);
+}
+function cashUpSave() {
+  var b = $('cu-go'), c = S.cashup; b.disabled = true;
+  api('saveCashUp', S.token, { day: c.day, till: $('cu-till').value, cash: $('cu-cash').value, bank: $('cu-bank').value, note: $('cu-note').value })
+    .then(function (r) { toast(Number(r.saved.difference) ? 'Saved with a difference of ' + kes(r.saved.difference) : 'Balanced and saved'); showCashUp(c.day); })
+    .catch(function (e) { b.disabled = false; $('cu-err').textContent = e.message; });
+}
+
+/* --- Monthly report --- */
+function showPack(m) {
+  m = m || todayIso().slice(0, 7); S.arg = m;
+  loading('pack:' + m);
+  api('getMonthPack', S.token, m).then(function (p) {
+    S.pack = p;
+    var obj = function (o) { var k = Object.keys(o || {}); return k.length ? k.map(function (x) { return esc(x) + ' ' + (typeof o[x] === 'number' && o[x] > 50 ? kes(o[x]) : o[x]); }).join(' &middot; ') : 'None'; };
+    var sec = function (t) { return '<div style="font-weight:700;letter-spacing:.08em;font-size:12px;color:#8F6B1E;margin:16px 0 6px;border-bottom:1px solid #B8913A;padding-bottom:3px">' + t + '</div>'; };
+    var r = function (k, v, b) { return '<div style="display:flex;justify-content:space-between;padding:3px 0;font-size:13px' + (b ? ';font-weight:700' : '') + '"><span>' + k + '</span><span>' + v + '</span></div>'; };
+    var page = '<div id="packpage" style="background:#fff;color:#111;border-radius:12px;padding:18px 18px 22px;font-family:Poppins,system-ui,sans-serif">' +
+      '<div style="display:flex;align-items:center;gap:12px;border-bottom:3px solid #B8913A;padding-bottom:10px"><img src="' + LOGO + '" alt="" style="width:46px;height:40px;border-radius:6px">' +
+      '<div><div style="font-weight:700;letter-spacing:.12em">HOUSE OF NEMAK\u2019S</div><div style="font-size:12px;color:#8F6B1E;font-weight:700;font-style:italic">Monthly report &middot; ' + monthName(p.month) + '</div></div></div>' +
+      '<div style="font-size:11px;color:#666;margin-top:4px">Figures as at ' + fmtDate(p.as_at) + '</div>' +
+      sec('SALES AND MONEY IN') + r('New orders', p.sales.orders + ' (' + p.sales.pieces + ' pieces) &middot; ' + kes(p.sales.value)) +
+      r('Money in: Till', kes(p.money_in.Till)) + r('Money in: Cash', kes(p.money_in.Cash)) + r('Money in: Bank', kes(p.money_in.Bank)) + r('Total money in', kes(p.money_in.total), 1) +
+      (p.late_fees ? r('Late fees charged', kes(p.late_fees)) : '') +
+      sec('PROFIT ON ORDERS COLLECTED') + r('Orders collected', p.profit.collected) + r('Sold', kes(p.profit.income)) + r('Tailors (piece rates)', '&minus; ' + kes(p.profit.tailor)) +
+      r('Fabric and materials', '&minus; ' + kes(p.profit.materials)) + r('Adjustments', '&minus; ' + kes(p.profit.adjustments)) +
+      r('Gross profit', kes(p.profit.profit) + ' (' + pct(p.profit.margin) + ')', 1) +
+      (p.profit.missing ? '<div style="font-size:11px;color:#B3261E">' + p.profit.missing + ' order(s) missing a piece rate or fabric cost.</div>' : '') +
+      (p.tailors.length ? p.tailors.map(function (t) { return r('&nbsp;&nbsp;' + esc(t.name), t.pieces + ' pcs &middot; ' + kes(t.cost)); }).join('') : '') +
+      sec('WHO OWES US') + r('0&ndash;30 days', kes(p.debtors.ageing['0-30'])) + r('31&ndash;60 days', kes(p.debtors.ageing['31-60'])) + r('61&ndash;90 days', kes(p.debtors.ageing['61-90'])) +
+      r('Over 90 days', kes(p.debtors.ageing['90+'])) + r('Total owed', kes(p.debtors.total), 1) +
+      p.debtors.top.map(function (d) { return r('&nbsp;&nbsp;' + esc(d.client_name) + ' (' + esc(d.order_no) + ')', kes(d.balance) + ' &middot; ' + d.days + 'd'); }).join('') +
+      sec('PROMISES KEPT') + r('Ready on time', p.on_time.pct === null ? 'No orders ready this month' : p.on_time.on_time + ' of ' + p.on_time.ready + ' (' + p.on_time.pct + '%)', 1) +
+      r('Adjustments', p.adjustments.count + ' &middot; ' + kes(p.adjustments.cost)) + (p.adjustments.count ? r('&nbsp;&nbsp;Reasons', obj(p.adjustments.reasons)) : '') +
+      r('Client rating', p.feedback.avg === null ? 'No ratings yet' : p.feedback.avg + ' / 5 from ' + p.feedback.count) +
+      p.feedback.low.map(function (f) { return '<div style="font-size:12px;color:#B3261E">' + f.rating + '/5 ' + esc(f.client_name) + ': ' + esc(f.note || '') + '</div>'; }).join('') +
+      sec('CLIENTS') + r('New clients', p.clients.new_clients + ' (total ' + p.clients.total + ')') + r('How they found us', obj(p.clients.sources)) +
+      (p.clients.top_referrers.length ? r('Top referrers', p.clients.top_referrers.map(function (x) { return esc(x.name) + ' (' + x.count + ')'; }).join(', ')) : '') +
+      sec('CONTROLS') + r('Payouts made', kes(p.payouts.total)) + r('Cash-ups done', p.cash_up.days_checked + ' of ' + p.cash_up.days_with_money + ' days with money in') +
+      r('Cash-up differences', kes(p.cash_up.difference)) +
+      '<div style="font-size:10px;color:#888;margin-top:14px;text-align:center">Si Nguo Tu, Ni Feeling!</div></div>';
+    app('<main><h2 style="margin-left:4px">Monthly report</h2>' +
+      navBar(monthName(p.month), "go('pack','" + shiftMonth(p.month, -1) + "','quiet')", "go('pack','" + shiftMonth(p.month, 1) + "','quiet')") + page +
+      '<button class="btn" onclick="sharePack()">Share as a picture</button><button class="btn ghost" onclick="printPack()">Print or save as PDF</button></main>');
+  }).catch(fail);
+}
+function printPack() {
+  document.body.classList.add('print-pack');
+  setTimeout(function () { window.print(); setTimeout(function () { document.body.classList.remove('print-pack'); }, 500); }, 50);
+}
+function sharePack() {
+  toast('Preparing the picture...');
+  var name = 'House_of_Nemaks_report_' + S.pack.month + '.png';
+  loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js').then(function () {
+    return window.html2canvas($('packpage'), { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false });
+  }).then(function (canvas) { return new Promise(function (res) { canvas.toBlob(res, 'image/png'); }); }).then(function (blob) {
+    var file = new File([blob], name, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) return navigator.share({ files: [file], title: 'Monthly report' }).catch(function () {});
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    toast('Saved the picture.');
+  }).catch(fail);
 }
 
 /* ---------- M-Pesa: ask the client to pay from their phone ---------- */
