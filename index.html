@@ -456,6 +456,13 @@
   .bd-stages .row { align-items: center; }
   .bd-n { color: var(--gold); font-variant-numeric: tabular-nums; margin-left: 12px; }
   .bd-foot { color: var(--muted); font-size: 13px; text-align: center; margin: 18px 10px 8px; line-height: 1.45; }
+
+  /* ---------- M-Pesa prompt ---------- */
+  .mp-wait { text-align: center; padding: 8px 4px 4px; }
+  .mp-wait .spinner { margin: 6px auto 14px; }
+  .mp-ok, .mp-no { width: 56px; height: 56px; margin: 4px auto 12px; border-radius: 50%; display: grid; place-items: center; font-size: 28px; font-weight: 700; }
+  .mp-ok { background: rgba(95,191,119,.16); color: #5FBF77; }
+  .mp-no { background: rgba(226,109,90,.16); color: #EE8B7B; }
 </style>
 </head>
 <body>
@@ -514,7 +521,12 @@ var ONLINE_ONLY_MSG = {
   draftBirthday: 'Birthday wishes need the internet.',
   assignPayment: 'Matching payments needs the internet, so the money is checked against the latest records.',
   reversePayment: 'Reversing a payment needs the internet, so the books stay exact.',
-  readMpesa: 'Reading an M-Pesa message needs the internet. You can type the payment in instead.'
+  readMpesa: 'Reading an M-Pesa message needs the internet. You can type the payment in instead.',
+  requestMpesa: 'Sending an M-Pesa prompt needs the internet.',
+  requestPayout: 'Payouts need the internet, so both of you see the same list.',
+  decidePayout: 'Approving a payout needs the internet.',
+  markPayoutPaid: 'Recording a payout needs the internet.',
+  cancelPayout: 'Cancelling a payout needs the internet.'
 };
 var QUEUED_NOTE = 'Saved on this phone. It sends by itself when you\u2019re back online.';
 var OFF = { down: false, syncing: false, count: 0, errors: 0, map: {}, seq: 0 };
@@ -918,7 +930,7 @@ function renderNav() {
 }
 
 var TABS = { home: 1, clients: 1, orders: 1, more: 1 };
-var VIEW_NAMES = { board: 'Overview', home: 'Home', clients: 'Clients', client: 'Client', orders: 'Orders', order: 'Order', more: 'More',
+var VIEW_NAMES = { payouts: 'Payouts', board: 'Overview', home: 'Home', clients: 'Clients', client: 'Client', orders: 'Orders', order: 'Order', more: 'More',
   measure: 'Measurements', 'client-form': 'Client', 'order-form': 'Order', pay: 'Payment', unmatched: 'Payments' };
 function go(view, arg, back) {
   S.stack = S.stack || [];
@@ -940,6 +952,7 @@ function go(view, arg, back) {
   if (view === 'unmatched') return showUnmatched();
   if (view === 'more') return showMore();
   if (view === 'board') return showBoardScreen();
+  if (view === 'payouts') return showPayouts();
 }
 
 function goBack() {
@@ -1190,6 +1203,7 @@ function doTodo(i) {
   var t = S.todo[i];
   if (t.kind === 'message') return openMessage(t.order_no, t.msg);
   if (t.kind === 'measure') return go('measure', t.client_id);
+  if (t.kind === 'payouts') return go('payouts');
   if (t.kind === 'birthday') return openBirthday(t.client_id);
   if (t.kind === 'unmatched') { (S.stack = S.stack || []).push({ view: S.view, arg: S.arg }); S.view = 'unmatched'; S.arg = null; S.anim = 'push'; renderNav(); return showAssign(t.payment_id); }
   go('order', t.order_no);
@@ -1583,7 +1597,8 @@ function showOrder(no, offerQuote) {
           (rev ? '<div class="sub">' + esc(p.note) + '</div>' : '') + '</div>' +
           (!rev && S.user.role === 'CFO' ? '<button class="chip" onclick="reversePay(\'' + esc(p.payment_id) + '\')">Reverse</button>' : '') + '</div>';
       }).join('') + '</div>' : '<div class="sub" style="padding:0 4px">No payments yet.</div>') +
-      (o.balance > 0 && o.stage !== 'Cancelled' ? '<button class="btn" onclick="go(\'pay\',\'' + esc(o.order_no) + '\')">Record payment</button>' : '') +
+      (o.balance > 0 && o.stage !== 'Cancelled' && r.mpesa && r.mpesa.show ? '<button class="btn" onclick="mpesaRequest()">Request M-Pesa payment' + (r.mpesa.env === 'sandbox' ? ' (test)' : '') + '</button>' : '') +
+      (o.balance > 0 && o.stage !== 'Cancelled' ? '<button class="btn' + (r.mpesa && r.mpesa.show ? ' ghost' : '') + '" onclick="go(\'pay\',\'' + esc(o.order_no) + '\')">Record payment</button>' : '') +
       (r.books_waiting ? '<div class="sub" style="padding:8px 4px">' + r.books_waiting + ' item(s) waiting to go to Zoho Books (Arthur sends or exports them).</div>' : '') +
       etimsSection(r) +
       docsSection(o) +
@@ -1946,9 +1961,157 @@ function showMore() {
     '<div class="row tap" onclick="showPromises()"><div>Our six promises<div class="sub">What every client can expect. Share it on WhatsApp</div></div></div>' +
     (canInstallHere() ? (isInstalled() ? '<div class="row"><div>App<div class="sub">Installed on this phone</div></div><span class="pill gold">&#10003;</span></div>' : '<div class="row tap" onclick="installApp()"><div>Install the app<div class="sub">Put Nemak’s Hub on this phone’s home screen</div></div><span class="pill gold">Get</span></div>') + (isStaff() ? '<div class="row tap" onclick="shareInvite()"><div>Invite someone to the app<div class="sub">Sends the install link on WhatsApp. Give the PIN separately</div></div></div>' : '') : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'board\')"><div>Business overview<div class="sub">Money in, orders, promises kept, the workroom</div></div><span class="pill gold">Open</span></div>' : '') +
+    (isStaff() ? '<div class="row tap" onclick="go(\'payouts\')"><div>Payouts<div class="sub">Pay tailors and suppliers: requested, approved by the other, paid, recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 4.10 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 4.11 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
+}
+
+/* ---------- M-Pesa: ask the client to pay from their phone ---------- */
+function mpesaRequest() {
+  var r = S.order, o = r.order;
+  var nums = String(r.client.mpesa_numbers || '').split(/[,\s]+/).filter(Boolean);
+  var phone = phoneLocal(nums[0] || r.client.whatsapp || '');
+  var dep = Math.max(0, Number(o.deposit_due) - Number(o.paid));
+  var amt = o.stage === 'Quoted' && dep > 0 ? dep : o.balance;
+  sheet('<h3 class="sheet-title">Request M-Pesa payment</h3>' +
+    '<p class="sheet-text">The client gets a prompt on their phone, enters their M-Pesa PIN, and the payment is recorded on ' + esc(o.order_no) + ' by itself.' +
+    (r.mpesa.env === 'sandbox' ? ' <b>Test mode: Safaricom test money only.</b>' : '') + '</p>' +
+    '<label>Client\u2019s M-Pesa number</label><input id="mp-phone" inputmode="tel" value="' + esc(phone) + '">' +
+    '<label>Amount (KES)</label><input id="mp-amt" inputmode="numeric" value="' + Math.round(amt) + '">' +
+    '<div class="sub" style="margin:6px 4px 0">Balance ' + kes(o.balance) + (dep > 0 ? ' &middot; deposit still due ' + kes(dep) : '') + '</div>' +
+    '<div id="mp-err" class="field-err"></div>' +
+    '<button class="btn" id="mp-go" onclick="mpesaSend()">Send prompt</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function mpesaSend() {
+  var o = S.order.order, b = $('mp-go');
+  b.disabled = true; b.textContent = 'Sending\u2026'; $('mp-err').textContent = '';
+  api('requestMpesa', S.token, o.order_no, $('mp-phone').value, $('mp-amt').value).then(function (q) {
+    S.mpReq = { id: q.request_id, started: Date.now(), order_no: o.order_no };
+    sheet('<div class="mp-wait"><div class="spinner"></div><h3 class="sheet-title">Waiting for the client</h3>' +
+      '<p class="sheet-text">A prompt for <b>' + kes(q.amount) + '</b> went to <b>' + esc(phoneLocal(q.phone)) + '</b>. Ask the client to enter their M-Pesa PIN.</p>' +
+      '<div class="sub" id="mp-status">Checking every few seconds\u2026</div></div>' +
+      '<button class="btn plain" onclick="mpesaStop()">Close (it still records if they pay)</button>');
+    setTimeout(mpesaPoll, 5000);
+  }).catch(function (e) { b.disabled = false; b.textContent = 'Send prompt'; $('mp-err').textContent = e.message; });
+}
+function mpesaStop() { S.mpReq = null; closeSheet(); }
+function mpesaPoll() {
+  var q = S.mpReq; if (!q) return;
+  call('checkMpesa', [S.token, q.id]).then(function (r) {
+    if (!S.mpReq || S.mpReq.id !== q.id) return;
+    if (r.status === 'paid') {
+      S.mpReq = null; tick(); RCACHE = {}; forgetScreens();
+      sheet('<div class="mp-wait"><div class="mp-ok">&#10003;</div><h3 class="sheet-title">Paid</h3>' +
+        '<p class="sheet-text">' + kes(r.amount) + ' received' + (r.receipt ? ' &middot; ' + esc(r.receipt) : '') + '. It is recorded on ' + esc(r.order_no) + '.' +
+        (r.env === 'sandbox' ? ' (Test money.)' : '') + '</p></div>' +
+        '<button class="btn" onclick="closeSheet();showOrder(\'' + esc(r.order_no) + '\')">Done</button>');
+      return;
+    }
+    if (r.status === 'failed') {
+      S.mpReq = null;
+      sheet('<div class="mp-wait"><div class="mp-no">!</div><h3 class="sheet-title">Not paid</h3><p class="sheet-text">' + esc(r.reason) + '.</p></div>' +
+        '<button class="btn" onclick="mpesaRequest()">Try again</button><button class="btn plain" onclick="closeSheet()">Close</button>');
+      return;
+    }
+    var secs = Math.round((Date.now() - q.started) / 1000);
+    if ($('mp-status')) $('mp-status').textContent = secs < 60 ? 'Waiting\u2026 ' + secs + ' s' : 'Still waiting. Prompts expire after about a minute.';
+    if (secs < 180) setTimeout(mpesaPoll, secs < 30 ? 4000 : 6000);
+    else if ($('mp-status')) $('mp-status').textContent = 'No answer yet. If the client paid, it will still be recorded; check the order later.';
+  }).catch(function () { if (S.mpReq) setTimeout(mpesaPoll, 8000); });
+}
+
+/* ---------- Payouts: request, the other person approves, pay, record ---------- */
+var PO_STATUS = { Requested: 'gold', Approved: 'gold', Paid: '', Rejected: 'red', Cancelled: 'red' };
+function showPayouts() {
+  loading('payouts');
+  api('listPayouts', S.token).then(function (d) {
+    S.payouts = d;
+    var me = d.me, rows = d.rows;
+    var mine = rows.filter(function (r) { return r.status === 'Requested' && r.requested_by !== me; });
+    var toPay = rows.filter(function (r) { return r.status === 'Approved'; });
+    var waiting = rows.filter(function (r) { return r.status === 'Requested' && r.requested_by === me; });
+    var past = rows.filter(function (r) { return ['Paid', 'Rejected', 'Cancelled'].indexOf(r.status) !== -1; }).slice(0, 30);
+    var list = function (title, rs, empty) {
+      if (!rs.length) return empty ? '<h2 style="margin-left:4px">' + title + '</h2><div class="sub" style="padding:0 4px">' + empty + '</div>' : '';
+      return '<h2 style="margin-left:4px">' + title + '</h2><div class="list">' + rs.map(function (r) {
+        return '<div class="row tap" onclick="payoutOpen(\'' + esc(r.payout_id) + '\')"><div>' + esc(r.payee_name) + ' &middot; ' + kes(r.amount) +
+          '<div class="sub">' + esc(r.reason) + ' &middot; ' + esc(r.method) + '</div></div><span class="pill ' + (PO_STATUS[r.status] || '') + '">' + esc(r.status) + '</span></div>';
+      }).join('') + '</div>';
+    };
+    var owed = d.owed.length ? '<h2 style="margin-left:4px">Tailors: finished work not yet paid</h2><div class="list">' + d.owed.map(function (t, i) {
+      return '<div class="row' + (d.can_act ? ' tap" onclick="payoutNew(' + i + ')' : '') + '"><div>' + esc(t.name) + '<div class="sub">' + t.orders.length + ' garment(s): ' + esc(t.orders.join(', ')) +
+        (t.missing_rates.length ? ' &middot; no piece rate for ' + esc(t.missing_rates.join(', ')) : '') + '</div></div><b>' + kes(t.amount) + '</b></div>';
+    }).join('') + '</div>' : '';
+    app('<main><header style="padding:18px 4px 8px"><div style="flex:1"><h1>Payouts</h1><div class="sub">Money going out: tailors, suppliers, staff. Every payout needs both Nelly and Arthur.</div></div></header>' +
+      (d.can_act ? '<button class="btn" onclick="payoutNew()">New payout</button>' : '') +
+      list('Waiting for your approval', mine) + list('Approved: pay and record the code', toPay) +
+      list('Asked by you, waiting for approval', waiting) + owed +
+      list('History', past, rows.length ? '' : 'No payouts yet.') + '</main>');
+  }).catch(fail);
+}
+function payoutNew(owedIndex) {
+  var d = S.payouts, t = owedIndex !== undefined ? d.owed[owedIndex] : null;
+  var opt = function (arr, sel) { return arr.map(function (x) { return '<option' + (x === sel ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join(''); };
+  sheet('<h3 class="sheet-title">New payout</h3><p class="sheet-text">' + (S.user.role === 'CEO' ? 'Arthur' : 'Nelly') + ' approves it, then whoever pays records the M-Pesa code.</p>' +
+    '<label>Paying</label><select id="po-type">' + opt(d.types, t ? 'Tailor' : 'Supplier') + '</select>' +
+    '<label>Name</label><input id="po-name" value="' + esc(t ? t.name : '') + '">' +
+    '<label>How</label><select id="po-method" onchange="payoutMethod()">' + opt(d.methods, 'M-Pesa number') + '</select>' +
+    '<label id="po-acc-l">M-Pesa number</label><input id="po-acc" inputmode="tel" value="' + esc(t && t.phone ? phoneLocal(t.phone) : '') + '">' +
+    '<div id="po-ref-w" style="display:none"><label id="po-ref-l">Account number</label><input id="po-ref"></div>' +
+    '<label>Amount (KES)</label><input id="po-amt" inputmode="numeric" value="' + (t && t.amount ? t.amount : '') + '">' +
+    '<label>Category</label><select id="po-cat">' + opt(d.categories, t ? 'Tailoring (piece rate)' : 'Fabric and materials') + '</select>' +
+    '<label>What it is for</label><input id="po-why" value="' + esc(t ? 'Piece rate for ' + t.orders.length + ' garment(s)' : '') + '">' +
+    '<label>Order number(s), optional</label><input id="po-orders" value="' + esc(t ? t.orders.join(', ') : '') + '">' +
+    '<input type="hidden" id="po-tailor" value="' + esc(t ? t.tailor_id : '') + '">' +
+    '<div id="po-err" class="field-err"></div><button class="btn" id="po-go" onclick="payoutSave()">Send for approval</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function payoutMethod() {
+  var m = $('po-method').value, l = $('po-acc-l'), w = $('po-ref-w');
+  l.textContent = m === 'M-Pesa number' ? 'M-Pesa number' : m === 'Till' ? 'Till number' : m === 'Paybill' ? 'Paybill number' : m === 'Bank' ? 'Account number' : 'Who receives the cash';
+  w.style.display = m === 'Paybill' || m === 'Bank' ? '' : 'none';
+  $('po-ref-l').textContent = m === 'Bank' ? 'Bank and branch' : 'Paybill account number';
+}
+function payoutSave() {
+  var b = $('po-go'); b.disabled = true;
+  api('requestPayout', S.token, { payee_type: $('po-type').value, payee_name: $('po-name').value, method: $('po-method').value,
+    account: $('po-acc').value, account_ref: $('po-ref').value, amount: $('po-amt').value, category: $('po-cat').value,
+    reason: $('po-why').value, order_no: $('po-orders').value, tailor_id: $('po-tailor').value }).then(function (r) {
+    closeSheet(); toast('Payout ' + r.payout_id + ' sent for approval'); showPayouts();
+  }).catch(function (e) { b.disabled = false; $('po-err').textContent = e.message; });
+}
+function payoutOpen(id) {
+  var d = S.payouts, r = d.rows.filter(function (x) { return x.payout_id === id; })[0];
+  if (!r) return;
+  var line = function (k, v) { return v ? '<div class="row"><div class="sub">' + k + '</div><div style="text-align:right">' + v + '</div></div>' : ''; };
+  var acts = '';
+  if (d.can_act && r.status === 'Requested' && r.requested_by !== d.me) acts = '<button class="btn" onclick="payoutDecide(\'' + id + '\',true)">Approve</button><button class="btn ghost" onclick="payoutDecide(\'' + id + '\',false)">Reject</button>';
+  if (d.can_act && r.status === 'Approved') acts = '<button class="btn" onclick="payoutPaid(\'' + id + '\')">I have paid it: record the code</button>';
+  if (d.can_act && (r.status === 'Requested' || r.status === 'Approved')) acts += '<button class="btn plain" onclick="payoutCancel(\'' + id + '\')">Cancel payout</button>';
+  sheet('<h3 class="sheet-title">' + esc(r.payee_name) + ' &middot; ' + kes(r.amount) + '</h3><div class="list">' +
+    line('Status', esc(r.status)) + line('For', esc(r.reason)) + line('Category', esc(r.category)) +
+    line('Pay by', esc(r.method) + (r.account ? '<div class="sub">' + esc(r.method === 'M-Pesa number' ? phoneLocal(r.account) : r.account) + (r.account_ref ? ' &middot; ' + esc(r.account_ref) : '') + '</div>' : '')) +
+    line('Orders', esc(r.order_no)) + line('Asked by', esc(r.requested_by) + '<div class="sub">' + fmtDateTime(r.requested_at) + '</div>') +
+    line(r.status === 'Rejected' ? 'Rejected by' : 'Approved by', r.approved_by ? esc(r.approved_by) + '<div class="sub">' + fmtDateTime(r.approved_at) + '</div>' : '') +
+    line('Paid by', r.paid_by ? esc(r.paid_by) + '<div class="sub">' + fmtDateTime(r.paid_at) + '</div>' : '') + line('Code', esc(r.mpesa_code)) + line('Note', esc(r.note)) +
+    '</div>' + (r.status === 'Approved' && r.method !== 'Cash' ? '<p class="sheet-text">Pay it from the M-PESA Business app (Till) or your bank, then record the code here.</p>' : '') +
+    acts + '<button class="btn plain" onclick="closeSheet()">Close</button>');
+}
+function payoutDecide(id, yes) {
+  var go2 = function (note) { return api('decidePayout', S.token, id, yes, note || '').then(function () { toast(yes ? 'Approved' : 'Rejected'); showPayouts(); }).catch(function (e) { toast(e.message, true); }); };
+  if (yes) { closeSheet(); return go2(''); }
+  ask({ title: 'Reject this payout?', input: true, placeholder: 'Reason', required: 'Give a reason.', choices: [[true, 'Reject']], danger: true }).then(function (why) { if (why) go2(why); });
+}
+function payoutPaid(id) {
+  ask({ title: 'Record the payment', text: 'Enter the M-Pesa code from the confirmation SMS (or the bank reference). For cash, type CASH.', input: true, placeholder: 'e.g. TLK1AB2CD3', choices: [[true, 'Save']] }).then(function (code) {
+    if (!code) return;
+    api('markPayoutPaid', S.token, id, /^cash$/i.test(code) ? '' : code, /^cash$/i.test(code) ? 'Paid in cash' : '').then(function () { toast('Recorded as paid'); showPayouts(); }).catch(function (e) { toast(e.message, true); });
+  });
+}
+function payoutCancel(id) {
+  ask({ title: 'Cancel this payout?', input: true, placeholder: 'Reason', required: 'Give a reason.', choices: [[true, 'Cancel payout']], danger: true }).then(function (why) {
+    if (why) api('cancelPayout', S.token, id, why).then(function () { toast('Cancelled'); showPayouts(); }).catch(function (e) { toast(e.message, true); });
+  });
 }
 
 /* ---------- our six promises ---------- */
