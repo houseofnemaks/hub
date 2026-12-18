@@ -505,8 +505,9 @@ function api(fn) {
   if (!quiet) { RCACHE = {}; OFF.lastWrite = Date.now(); }   // a change: forget cached reads
   var op = quiet ? '' : newOp();
   if (QUEUE_OK[fn] && noNet()) return enqueue(fn, args, op);
+  if (FAST[fn] && !IN_GAS && fastOk(fn, args)) return fastWrite(fn, args, op);
   return call(fn, args, op).then(function (r) {
-    if (!quiet) { tick(); RCACHE = {}; }
+    if (!quiet) { tick(); RCACHE = {}; warmSoon(); }
     return r;
   }, function (e) {
     if (e.offline && QUEUE_OK[fn]) return enqueue(fn, args, op);   // same op id: the server ignores it if the first try got through
@@ -519,6 +520,51 @@ function api(fn) {
    Every screen's data is saved on the phone (IndexedDB) after it loads. With no internet the app shows the
    saved copy and says so. Changes made offline wait in the "send-later box" and go to Google, in order, the
    moment the phone is back online. Each change carries an id, so the server never records it twice. */
+/* Instant saves: everyday order changes show on screen at once and are sent in the background. If Google
+   refuses one (for example a rule the phone could not know), the screen goes back and says why. Money
+   (payments, payouts, M-Pesa) always waits for Google's answer, so the books are never guessed. */
+var FAST = { setStage: 1, updateOrder: 1, logMessageSent: 1, saveFeedback: 1 };
+function fastOk(fn, args) {
+  if (!S.order || !S.order.order) return false;
+  var no = fn === 'updateOrder' ? (args[1] || {}).order_no : args[1];
+  if (no !== S.order.order.order_no) return false;
+  if (fn === 'setStage') {
+    var st = args[2];
+    if ((st === 'Ready for collection' || st === 'Collected') && !(S.order.qc && S.order.qc.done_at)) return false;
+    if (st === 'Collected' && S.order.order.balance > 0 && !args[3]) return false;
+  }
+  return true;
+}
+function fastPatch(fn, a, r) {
+  var o = r.order;
+  if (fn === 'setStage') {
+    o.stage = a[1];
+    if (r.log) r.log.push({ stage: a[1], done_at: new Date().toISOString(), done_by: S.user ? S.user.name : '', note: a[2] || '' });
+    o.late = false;
+  }
+  if (fn === 'updateOrder') for (var k in a[0]) if (k !== 'order_no') o[k] = a[0][k];
+  if (fn === 'logMessageSent' && r.sent) r.sent[a[1]] = todayIso();
+  if (fn === 'saveFeedback') r.feedback = { rating: Number(a[1]), note: a[2] || '', at: new Date().toISOString() };
+  return r;
+}
+function fastWrite(fn, args, op) {
+  var no = S.order.order.order_no, key = 'getOrder' + JSON.stringify([S.token, no]);
+  var local = fastPatch(fn, args.slice(1), JSON.parse(JSON.stringify(S.order)));
+  RCACHE = {}; OFF.lastWrite = Date.now();
+  RCACHE[key] = { t: Date.now(), p: Promise.resolve(local) };
+  DB.put('reads', { t: Date.now(), v: local }, 'getOrder' + JSON.stringify([no])).catch(function () {});
+  tick();
+  call(fn, args, op).then(function () {
+    RCACHE = {}; OFF.lastWrite = Date.now(); warmSoon();
+  }, function (e) {
+    if (e.offline && QUEUE_OK[fn]) return enqueue(fn, args, op);
+    RCACHE = {}; OFF.lastWrite = Date.now();
+    DB.del('reads', 'getOrder' + JSON.stringify([no])).catch(function () {});
+    toast('Not saved: ' + String(e.message || e).replace(/^QC_NEEDED:\s*/, ''), true);
+    if (S.view === 'order' && S.arg === no) showOrder(no);
+  });
+  return Promise.resolve(fn === 'saveFeedback' || fn === 'setStage' ? local : true);
+}
 var QUEUE_OK = { saveClient: 1, saveMeasurementSet: 1, createOrder: 1, recordPayment: 1, setStage: 1, updateOrder: 1,
   logMessageSent: 1, logBirthdaySent: 1, setEtims: 1, applyLateFee: 1, waiveLateFee: 1, uploadPhoto: 1 };
 var ONLINE_ONLY_MSG = {
@@ -797,28 +843,23 @@ function dropItem(id) {
   });
 }
 /* While online, quietly save the screens people use most, so they're there with no signal. */
-function warmOffline() {
-  if (IN_GAS || !S.token || offlineNow() || !isStaff()) return;
-  if (Date.now() - +(store.get('nh_warm') || 0) < 3 * 3600e3) return;
-  store.set('nh_warm', String(Date.now()));
-  var jobs = [['listClients', ['']], ['getOrderOptions', []], ['getTemplates', []]];
-  ['open', 'week', 'late', 'ready', 'all'].forEach(function (f) { jobs.push(['listOrders', [f, '']]); });
-  var run = function (i) {
-    if (i >= jobs.length || offlineNow() || !S.token) return;
-    var j = jobs[i];
-    call(j[0], [S.token].concat(j[1])).then(function (r) {
-      saveRead(rkey(j[0], [0].concat(j[1])), r, j[0]);
-      if (j[0] === 'listOrders' && j[1][0] === 'open') {       // the open orders and their clients, ready for the fitting room
-        var seen = {};
-        r.slice(0, 40).forEach(function (o) {
-          jobs.push(['getOrder', [o.order_no]]);
-          if (o.client_id && !seen[o.client_id]) { seen[o.client_id] = 1; jobs.push(['getClient', [o.client_id]]); }
-        });
-      }
-    }).catch(function () {}).then(function () { setTimeout(function () { run(i + 1); }, 250); });
-  };
-  setTimeout(function () { run(0); }, 2500);
+/* Speed: one trip brings everything the phone is likely to open next (Home, order lists, every open order and
+   its client, this week's fittings). It runs when the app opens, every 10 minutes while it is open, and a few
+   seconds after any change, so almost every tap opens from the phone at once. */
+function warmOffline(force) {
+  if (IN_GAS || !S.token || offlineNow() || OFF.bundling) return;
+  if (!force && Date.now() - (OFF.bundleAt || 0) < 120000) return;
+  OFF.bundling = true;
+  var started = Date.now();
+  call('getBundle', [S.token]).then(function (b) {
+    OFF.bundleAt = Date.now();
+    if (started <= (OFF.lastWrite || 0)) return;            // a change landed meanwhile: the next run brings it
+    (b.reads || []).forEach(function (r) { DB.put('reads', { t: started, v: r[2] }, r[0] + JSON.stringify(r[1])).catch(function () {}); });
+  }).catch(function () {}).then(function () { OFF.bundling = false; });
 }
+function warmSoon() { clearTimeout(OFF.warmT); OFF.warmT = setTimeout(function () { warmOffline(true); }, 3500); }
+setInterval(function () { if (!document.hidden) warmOffline(true); }, 600000);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) warmOffline(); });
 DB.get('meta', 'map').then(function (m) { if (m) OFF.map = m; });
 function tick() { try { if (navigator.vibrate) navigator.vibrate(10); } catch (e) {} }
 /* Start loading a screen's data the moment a finger touches its row, before the tap completes. */
@@ -2015,7 +2056,7 @@ function showMore() {
     (isStaff() ? '<div class="row tap" onclick="go(\'cashup\')"><div>Cash-up<div class="sub">End of day: count the Till and cash against what was recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'payouts\')"><div>Payouts<div class="sub">Pay tailors and suppliers: requested, approved by the other, paid, recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 4.13 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 4.14 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
 }
 
