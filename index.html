@@ -501,7 +501,7 @@ function api(fn) {
     p.catch(function () { delete RCACHE[key]; });
     return p;
   }
-  var quiet = fn === 'draftMessage' || fn === 'readMpesa' || fn === 'login' || fn === 'logout';
+  var quiet = fn === 'exportLedger' || fn === 'draftMessage' || fn === 'readMpesa' || fn === 'login' || fn === 'logout';
   if (!quiet) { RCACHE = {}; OFF.lastWrite = Date.now(); }   // a change: forget cached reads
   var op = quiet ? '' : newOp();
   if (QUEUE_OK[fn] && noNet()) return enqueue(fn, args, op);
@@ -579,6 +579,10 @@ var ONLINE_ONLY_MSG = {
   decidePayout: 'Approving a payout needs the internet.',
   markPayoutPaid: 'Recording a payout needs the internet.',
   cancelPayout: 'Cancelling a payout needs the internet.',
+  saveBill: 'Recording a bill needs the internet.', payBill: 'Paying a bill needs the internet.', saveBudget: 'Saving the budget needs the internet.',
+  receiveStock: 'Stock changes need the internet.', issueStock: 'Stock changes need the internet.', stockTake: 'A stock take needs the internet.', saveAsset: 'Changing assets needs the internet.',
+  saveJournal: 'Posting a journal needs the internet.', closeMonth: 'Closing a month needs the internet.', reopenMonth: 'Reopening a month needs the internet.',
+  voidJournal: 'Voiding a journal needs the internet.', saveAccount: 'Changing accounts needs the internet.', saveFinanceSettings: 'Changing tax settings needs the internet.',
   saveQc: 'The quality check needs the internet.', logAdjustment: 'Logging an adjustment needs the internet.',
   saveFeedback: 'Saving feedback needs the internet.', saveCashUp: 'The cash-up needs the internet, so it checks the latest payments.'
 };
@@ -652,7 +656,7 @@ function readThrough(fn, args) {
 }
 /* Speed: a screen opened before shows its saved copy at once, while the fresh answer loads. If anything
    changed, the screen quietly redraws (never while someone is typing or a panel is open). */
-var INSTANT = /^(getHome|getOrder|getClient|listOrders|listClients|getBoard|getProfit|getMonthPack|getFittings|listPayouts|getOrderOptions|getTemplates|listUnmatched)$/;
+var INSTANT = /^(listBills|getPayRun|getFpa|getStock|listAssets|getBudget|getFinance|getStatements|getLedger|listJournals|getTax|getHome|getOrder|getClient|listOrders|listClients|getBoard|getProfit|getMonthPack|getFittings|listPayouts|getOrderOptions|getTemplates|listUnmatched)$/;
 function instant(fn, args, key, net) {
   if (!INSTANT.test(fn)) return net;
   return DB.get('reads', key).then(function (hit) {
@@ -996,7 +1000,7 @@ function renderNav() {
 }
 
 var TABS = { home: 1, clients: 1, orders: 1, more: 1 };
-var VIEW_NAMES = { profit: 'Profit', fittings: 'Fittings', cashup: 'Cash-up', pack: 'Report', payouts: 'Payouts', board: 'Overview', home: 'Home', clients: 'Clients', client: 'Client', orders: 'Orders', order: 'Order', more: 'More',
+var VIEW_NAMES = { bills: 'Bills', payrun: 'Tailor pay', fpa: 'Budget', stock: 'Stock', assets: 'Machines', finance: 'Finance', statements: 'Statements', ledger: 'Accounts', journals: 'Journals', fintax: 'Tax', profit: 'Profit', fittings: 'Fittings', cashup: 'Cash-up', pack: 'Report', payouts: 'Payouts', board: 'Overview', home: 'Home', clients: 'Clients', client: 'Client', orders: 'Orders', order: 'Order', more: 'More',
   measure: 'Measurements', 'client-form': 'Client', 'order-form': 'Order', pay: 'Payment', unmatched: 'Payments' };
 function go(view, arg, back) {
   S.stack = S.stack || [];
@@ -1023,6 +1027,16 @@ function go(view, arg, back) {
   if (view === 'fittings') return showFittings(arg);
   if (view === 'cashup') return showCashUp(arg);
   if (view === 'pack') return showPack(arg);
+  if (view === 'finance') return showFinance(arg);
+  if (view === 'statements') return showStatements(arg);
+  if (view === 'ledger') return showLedger(arg);
+  if (view === 'journals') return showJournals(arg);
+  if (view === 'fintax') return showFinTax(arg);
+  if (view === 'bills') return showBills();
+  if (view === 'payrun') return showPayRun(arg);
+  if (view === 'fpa') return showFpa(arg);
+  if (view === 'stock') return showStock();
+  if (view === 'assets') return showAssets();
 }
 
 function goBack() {
@@ -2050,13 +2064,14 @@ function showMore() {
     '<div class="row tap" onclick="showPromises()"><div>Our six promises<div class="sub">What every client can expect. Share it on WhatsApp</div></div></div>' +
     (canInstallHere() ? (isInstalled() ? '<div class="row"><div>App<div class="sub">Installed on this phone</div></div><span class="pill gold">&#10003;</span></div>' : '<div class="row tap" onclick="installApp()"><div>Install the app<div class="sub">Put Nemak’s Hub on this phone’s home screen</div></div><span class="pill gold">Get</span></div>') + (isStaff() ? '<div class="row tap" onclick="shareInvite()"><div>Invite someone to the app<div class="sub">Sends the install link on WhatsApp. Give the PIN separately</div></div></div>' : '') : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'board\')"><div>Business overview<div class="sub">Money in, orders, promises kept, the workroom</div></div><span class="pill gold">Open</span></div>' : '') +
+    (isStaff() ? '<div class="row tap" onclick="go(\'finance\')"><div>Finance<div class="sub">The books: cash, profit and loss, balance sheet, cash flow, tax, month close</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'pack\')"><div>Monthly report<div class="sub">One page: sales, profit, who owes us, promises kept. Share or print</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'profit\')"><div>Profit<div class="sub">What each order made after the tailor, fabric and adjustments</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'fittings\')"><div>Fitting calendar<div class="sub">Who is coming in this week, with one-tap reminders</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'cashup\')"><div>Cash-up<div class="sub">End of day: count the Till and cash against what was recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'payouts\')"><div>Payouts<div class="sub">Pay tailors and suppliers: requested, approved by the other, paid, recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 4.14 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 5.1 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
 }
 
@@ -2324,6 +2339,433 @@ function sharePack() {
   }).catch(fail);
 }
 
+/* ================= Week 5.0: Finance (the books, statements, tax, month close) ================= */
+function finTabs(active, m) {
+  var tabs = [['finance', 'Overview'], ['statements', 'Statements'], ['ledger', 'Accounts'], ['journals', 'Journals'], ['fintax', 'Tax']];
+  return '<div style="display:flex;gap:6px;overflow-x:auto;margin:2px 0 12px;padding-bottom:2px">' + tabs.map(function (t) {
+    return '<button class="chip" style="white-space:nowrap' + (t[0] === active ? ';background:var(--gold);color:#111' : '') + '" onclick="go(\'' + t[0] + '\',\'' + (m || '') + '\',\'quiet\')">' + t[1] + '</button>'; }).join('') + '</div>';
+}
+function kesS(n) { n = Number(n) || 0; return (n < 0 ? '&minus;' : '') + kes(Math.abs(Math.round(n))); }
+function delta(now, before) {
+  if (!before) return '';
+  var d = Math.round((now - before) / Math.abs(before) * 100);
+  return '<span class="sub" style="color:' + (d >= 0 ? 'var(--ok)' : 'var(--danger)') + '">' + (d >= 0 ? '&#9650; ' : '&#9660; ') + Math.abs(d) + '% vs last month</span>';
+}
+function trendChart(rows) {
+  var max = Math.max.apply(null, rows.map(function (r) { return Math.max(r.sales, Math.abs(r.profit), 1); }));
+  var w = 330, h = 140, bw = 18, gap = w / rows.length;
+  var bars = rows.map(function (r, i) {
+    var x = i * gap + 10, hs = r.sales / max * 100, hp = Math.abs(r.profit) / max * 100;
+    return '<rect x="' + x + '" y="' + (110 - hs) + '" width="' + bw + '" height="' + hs + '" rx="3" fill="#CDA460"/>' +
+      '<rect x="' + (x + bw + 3) + '" y="' + (r.profit >= 0 ? 110 - hp : 110) + '" width="' + bw + '" height="' + hp + '" rx="3" fill="' + (r.profit >= 0 ? '#7BC47F' : '#E26D5A') + '"/>' +
+      '<text x="' + (x + bw) + '" y="128" fill="#A39E93" font-size="10" text-anchor="middle">' + MONTHS[+r.month.slice(5) - 1].slice(0, 3) + '</text>';
+  }).join('');
+  return '<svg viewBox="0 0 ' + w + ' ' + h + '" style="width:100%;height:auto" role="img" aria-label="Sales and profit, last 6 months">' +
+    '<line x1="0" y1="110" x2="' + w + '" y2="110" stroke="#2C2C2C"/>' + bars + '</svg>' +
+    '<div class="sub" style="text-align:center"><span style="color:#CDA460">&#9632;</span> Sales &nbsp; <span style="color:#7BC47F">&#9632;</span> Profit</div>';
+}
+function showFinance(m) {
+  m = m || todayIso().slice(0, 7); S.arg = m;
+  loading('finance:' + m);
+  api('getFinance', S.token, m).then(function (f) {
+    S.fin = f;
+    var p = f.pnl, closedThis = f.closed.indexOf(f.month) !== -1, canClose = f.can_edit && f.open_from.slice(0, 7) === f.month && f.month < todayIso().slice(0, 7);
+    var lastClosed = f.closed[f.closed.length - 1];
+    app('<main><h2 style="margin-left:4px">Finance</h2>' + finTabs('finance', f.month) + finTabs2('') +
+      navBar(monthName(f.month) + (closedThis ? ' &middot; closed' : ''), "go('finance','" + shiftMonth(f.month, -1) + "','quiet')", "go('finance','" + shiftMonth(f.month, 1) + "','quiet')") +
+      (f.unbalanced ? '<div class="card" style="border-color:var(--danger)"><b>' + f.unbalanced + ' entr' + (f.unbalanced === 1 ? 'y does' : 'ies do') + ' not balance.</b><div class="sub">Open Journals to see which.</div></div>' : '') +
+      '<div class="cards"><div class="card"><div class="sub">Cash now</div><div class="big" style="font-size:21px">' + kesS(f.cash.total) + '</div><div class="sub">Till ' + kesS(f.cash.till) + ' &middot; Cash ' + kesS(f.cash.cash) + ' &middot; Bank ' + kesS(f.cash.bank) + '</div></div>' +
+      '<div class="card"><div class="sub">Net profit</div><div class="big" style="font-size:21px">' + kesS(p.net_profit) + '</div><div class="sub">' + pct(p.net_margin) + ' of sales</div>' + delta(p.net_profit, f.prev.net_profit) + '</div>' +
+      '<div class="card"><div class="sub">Sales (collected)</div><div class="big" style="font-size:21px">' + kesS(p.total_income) + '</div>' + delta(p.total_income, f.prev.sales) + '</div>' +
+      '<div class="card"><div class="sub">Gross margin</div><div class="big" style="font-size:21px">' + pct(p.gross_margin) + '</div><div class="sub">after tailors, fabric, adjustments</div></div></div>' +
+      '<div class="card" style="margin-top:10px">' + trendChart(f.trend) + '</div>' +
+      '<h2 style="margin-left:4px">Owed and owing (as at ' + fmtDate(f.as_at) + ')</h2><div class="list">' +
+      line2('Clients owe us', kesS(f.receivables)) + line2('Client deposits we hold', kesS(f.deposits)) + line2('Tailors we owe', kesS(f.tailors_payable)) +
+      line2('Suppliers we owe', kesS(f.suppliers_payable)) + line2('Tax payable', kesS(f.tax_payable)) + '</div>' +
+      '<h2 style="margin-left:4px">Tax</h2><div class="list tap" onclick="go(\'fintax\',\'' + f.month + '\')">' + line2(f.regime === 'None' ? 'No tax regime set yet' : f.regime + ' for ' + monthName(f.month), f.regime === 'None' ? 'Set up' : kesS(f.tax.tax_for_month) + ' &middot; by ' + fmtDate(f.tax.file_by)) + '</div>' +
+      (f.late_postings ? '<div class="sub" style="padding:8px 4px">' + f.late_postings + ' change(s) to records in a closed month were posted in this month instead.</div>' : '') +
+      '<h2 style="margin-left:4px">Month close</h2><div class="list">' +
+      line2('Books start', fmtDate(f.start)) + line2('Open for postings from', fmtDate(f.open_from)) + line2('Last closed month', lastClosed ? monthName(lastClosed) : 'None yet') + '</div>' +
+      (canClose ? '<button class="btn" onclick="finClose()">Close ' + monthName(f.month) + '</button><div class="sub" style="padding:0 4px">Freezes this month: later changes to its records go into the next month.</div>' : '') +
+      (f.can_edit && lastClosed && lastClosed === f.month ? '<button class="btn ghost" onclick="finReopen()">Reopen ' + monthName(f.month) + '</button>' : '') +
+      '</main>');
+  }).catch(fail);
+}
+function finClose() {
+  var m = S.fin.month;
+  ask({ title: 'Close ' + monthName(m) + '?', text: 'Check the cash-ups, payments and journals first. Closed months can only be reopened by you, last month first.', ok: 'Close month' }).then(function (ok) {
+    if (!ok) return;
+    api('closeMonth', S.token, m).then(function () { toast(monthName(m) + ' closed'); showFinance(m); }).catch(fail);
+  });
+}
+function finReopen() {
+  var m = S.fin.month;
+  ask({ title: 'Reopen ' + monthName(m) + '?', input: true, placeholder: 'Why reopen it?', ok: 'Reopen', danger: true, required: 'Give a reason.' }).then(function (why) {
+    if (!why) return;
+    api('reopenMonth', S.token, m, why).then(function () { toast(monthName(m) + ' reopened'); showFinance(m); }).catch(fail);
+  });
+}
+function stRows(rows, neg) { return rows.map(function (r) { return line2('<span class="sub">' + esc(r.code) + '</span> ' + esc(r.name), (neg ? '&minus; ' : '') + kesS(r.amount)); }).join(''); }
+function showStatements(m) {
+  m = m || todayIso().slice(0, 7); S.arg = m;
+  var from = m + '-01', to = isoAdd(shiftMonth(m, 1) + '-01', -1);
+  loading('statements:' + m);
+  api('getStatements', S.token, from, to).then(function (s) {
+    var p = s.pnl, b = s.balance_sheet, c = s.cash_flow;
+    var tot = function (k, v, strong) { return '<div class="row"><div>' + (strong ? '<b>' + k + '</b>' : k) + '</div><div>' + (strong ? '<b>' + v + '</b>' : v) + '</div></div>'; };
+    var grp = function (rows) {
+      var g = {}; rows.forEach(function (r) { (g[r.group] = g[r.group] || []).push(r); });
+      return Object.keys(g).map(function (k) { return '<div class="row" style="min-height:36px"><div class="sub" style="text-transform:uppercase;letter-spacing:.06em">' + esc(k) + '</div></div>' + stRows(g[k]); }).join('');
+    };
+    app('<main><h2 style="margin-left:4px">Statements</h2>' + finTabs('statements', m) +
+      navBar(monthName(m), "go('statements','" + shiftMonth(m, -1) + "','quiet')", "go('statements','" + shiftMonth(m, 1) + "','quiet')") +
+      '<h2 style="margin-left:4px">Profit and loss</h2><div class="list">' + stRows(p.income) + tot('Total income', kesS(p.total_income), 1) +
+      stRows(p.cogs, 1) + tot('Gross profit (' + pct(p.gross_margin) + ')', kesS(p.gross_profit), 1) + stRows(p.expenses, 1) +
+      tot('Net profit (' + pct(p.net_margin) + ')', kesS(p.net_profit), 1) + '</div>' +
+      '<h2 style="margin-left:4px">Balance sheet at ' + fmtDate(b.as_at) + '</h2><div class="list">' + grp(b.assets) + tot('Total assets', kesS(b.total_assets), 1) +
+      grp(b.liabilities) + tot('Total liabilities', kesS(b.total_liabilities), 1) + grp(b.equity) + tot('Total equity', kesS(b.total_equity), 1) +
+      tot(b.balanced ? 'Balanced &#10003;' : '<span style="color:var(--danger)">Does not balance</span>', kesS(b.total_liabilities + b.total_equity)) + '</div>' +
+      '<h2 style="margin-left:4px">Cash flow</h2><div class="list">' + tot('Cash at start', kesS(c.opening)) +
+      c.inflows.map(function (r) { return line2(esc(r.name), kesS(r.amount)); }).join('') + c.outflows.map(function (r) { return line2(esc(r.name), kesS(r.amount)); }).join('') +
+      tot('Net change', kesS(c.net)) + tot('Cash at end', kesS(c.closing), 1) + '</div>' +
+      '<h2 style="margin-left:4px">Trial balance</h2><div class="list">' + s.trial_balance.map(function (r) {
+        return '<div class="row"><div><span class="sub">' + esc(r.code) + '</span> ' + esc(r.name) + '</div><div style="text-align:right;white-space:nowrap">' + (r.debit ? kesS(r.debit) + ' Dr' : kesS(r.credit) + ' Cr') + '</div></div>'; }).join('') +
+      tot('Totals', kesS(s.tb_total.debit) + ' / ' + kesS(s.tb_total.credit), 1) + '</div>' +
+      '<button class="btn ghost" onclick="finExport(\'' + from + '\',\'' + to + '\')">Download the ledger (Excel CSV)</button></main>');
+  }).catch(fail);
+}
+function finExport(from, to) {
+  toast('Preparing...');
+  api('exportLedger', S.token, from, to).then(function (x) {
+    var blob = new Blob(['\ufeff' + x.csv], { type: 'text/csv' }), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = x.filename; document.body.appendChild(a); a.click(); a.remove(); toast('Downloaded');
+  }).catch(fail);
+}
+function showLedger(code) {
+  S.arg = code || '';
+  loading('ledger:' + (code || ''));
+  if (!code) return api('getLedger', S.token, '', '', '').then(function (r) {
+    var g = {}; r.accounts.forEach(function (a) { (g[a.type] = g[a.type] || []).push(a); });
+    var names = { Asset: 'Assets', Liability: 'Liabilities', Equity: 'Equity', Income: 'Income', COGS: 'Cost of sales', Expense: 'Expenses' };
+    S.ledgerEdit = r.can_edit;
+    app('<main><h2 style="margin-left:4px">Chart of accounts</h2>' + finTabs('ledger', '') +
+      Object.keys(names).filter(function (k) { return g[k]; }).map(function (k) {
+        return '<h2 style="margin-left:4px">' + names[k] + '</h2><div class="list">' + g[k].map(function (a) {
+          return '<div class="row tap" onclick="go(\'ledger\',\'' + a.code + '\')"><div><span class="sub">' + a.code + '</span> ' + esc(a.name) + (a.active ? '' : ' <span class="pill">off</span>') + '</div><div>' + kesS(a.balance) + '</div></div>'; }).join('') + '</div>';
+      }).join('') + (r.can_edit ? '<button class="btn ghost" onclick="finAccount()">Add an account</button>' : '') + '</main>');
+  }).catch(fail);
+  var to = todayIso(), from = S.ledgerFrom || to.slice(0, 7) + '-01';
+  api('getLedger', S.token, code, from, to).then(function (r) {
+    app('<main><h2 style="margin-left:4px">' + esc(r.account.code) + ' ' + esc(r.account.name) + '</h2>' + finTabs('ledger', '') +
+      '<div class="cards" style="grid-template-columns:1fr 1fr"><div><label>From</label><input type="date" id="lg-f" value="' + r.from + '" onchange="S.ledgerFrom=this.value;showLedger(\'' + r.account.code + '\')"></div><div><label>To</label><input type="date" value="' + r.to + '" disabled></div></div>' +
+      '<div class="list" style="margin-top:10px">' + line2('Opening balance', kesS(r.opening)) + r.lines.map(function (l) {
+        return '<div class="row"><div>' + esc(l.memo) + '<div class="sub">' + fmtDate(l.date) + (l.late ? ' &middot; from ' + fmtDate(l.late) : '') + (l.manual ? ' &middot; journal' : '') + '</div></div>' +
+          '<div style="text-align:right;white-space:nowrap">' + (l.debit ? kesS(l.debit) + ' Dr' : kesS(l.credit) + ' Cr') + '<div class="sub">' + kesS(l.balance) + '</div></div></div>'; }).join('') +
+      '<div class="row"><div><b>Closing balance</b></div><div><b>' + kesS(r.closing) + '</b></div></div></div></main>');
+  }).catch(fail);
+}
+function finAccount() {
+  sheet('<h3 class="sheet-title">Add an account</h3><p class="sheet-text">4 digits: 1xxx assets, 2xxx liabilities, 3xxx equity, 4xxx income, 5xxx cost of sales, 6xxx expenses.</p>' +
+    '<label>Code</label><input id="ac-c" inputmode="numeric" maxlength="4"><label>Name</label><input id="ac-n"><label>Group (optional)</label><input id="ac-g" placeholder="e.g. Operating expenses">' +
+    '<div id="ac-err" class="field-err"></div><button class="btn" onclick="finAccountSave()">Save account</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function finAccountSave() {
+  api('saveAccount', S.token, { code: $('ac-c').value, name: $('ac-n').value, group: $('ac-g').value })
+    .then(function () { closeSheet(); toast('Account saved'); showLedger(''); }).catch(function (e) { $('ac-err').textContent = e.message; });
+}
+function showJournals(m) {
+  m = m || todayIso().slice(0, 7); S.arg = m;
+  loading('journals:' + m);
+  api('listJournals', S.token, m).then(function (r) {
+    S.jr = r;
+    var jl = function (lines) { return lines.map(function (l) { return '<div class="sub" style="display:flex;justify-content:space-between;gap:8px"><span>' + esc(l.account) + ' ' + esc(l.name) + '</span><span style="white-space:nowrap">' + (l.debit ? kesS(l.debit) + ' Dr' : kesS(l.credit) + ' Cr') + '</span></div>'; }).join(''); };
+    app('<main><h2 style="margin-left:4px">Journals</h2>' + finTabs('journals', m) +
+      navBar(monthName(m), "go('journals','" + shiftMonth(m, -1) + "','quiet')", "go('journals','" + shiftMonth(m, 1) + "','quiet')") +
+      (r.can_edit ? '<button class="btn" onclick="finJournal()">New journal</button>' : '') +
+      '<h2 style="margin-left:4px">Manual journals</h2>' + (r.journals.length ? '<div class="list">' + r.journals.map(function (j) {
+        return '<div class="row" style="display:block"><div style="display:flex;justify-content:space-between"><div>' + esc(j.journal_id) + ' &middot; ' + esc(j.type) + (j.status !== 'Posted' ? ' <span class="pill red">' + esc(j.status) + '</span>' : '') + '</div><div class="sub">' + fmtDate(String(j.date).slice(0, 10)) + '</div></div>' +
+          '<div class="sub">' + esc(j.memo) + ' &middot; ' + esc(j.created_by) + '</div>' + jl(j.lines) +
+          (r.can_edit && j.status === 'Posted' && String(j.date) >= r.open_from ? '<button class="chip" style="margin-top:6px" onclick="finVoid(\'' + esc(j.journal_id) + '\')">Void</button>' : '') + '</div>'; }).join('') + '</div>'
+        : '<div class="sub" style="padding:0 4px">None this month.</div>') +
+      '<h2 style="margin-left:4px">Posted automatically from the app</h2>' + (r.auto.length ? '<div class="list">' + r.auto.map(function (e) {
+        return '<div class="row" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><div>' + esc(e.memo) + '</div><div class="sub">' + fmtDate(e.date) + '</div></div>' + jl(e.lines) + '</div>'; }).join('') + '</div>'
+        : '<div class="sub" style="padding:0 4px">Nothing this month.</div>') + '</main>');
+  }).catch(fail);
+}
+function jLine(i) {
+  return '<div class="cards" style="grid-template-columns:2fr 1fr 1fr;gap:6px;margin-top:6px"><select class="jl-a"><option value="">Account</option>' +
+    S.jr.accounts.map(function (a) { return '<option value="' + a.code + '">' + a.code + ' ' + esc(a.name) + '</option>'; }).join('') +
+    '</select><input class="jl-d" inputmode="decimal" placeholder="Debit" oninput="jTot()"><input class="jl-c" inputmode="decimal" placeholder="Credit" oninput="jTot()"></div>';
+}
+function finJournal() {
+  var t = todayIso();
+  sheet('<h3 class="sheet-title">New journal</h3><p class="sheet-text">For opening balances, owner\u2019s capital and corrections. Everyday money is posted automatically.</p>' +
+    '<label>Date</label><input type="date" id="jn-d" value="' + (t < S.jr.open_from ? S.jr.open_from : t) + '" min="' + S.jr.open_from + '">' +
+    '<label>Type</label><select id="jn-t">' + ['Opening balances', 'Capital', 'Correction', 'Accrual', 'Depreciation', 'Tax', 'Other'].map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select>' +
+    '<label>What it is for</label><input id="jn-m" placeholder="e.g. Opening balances at 1 January 2027">' +
+    '<div id="jn-lines">' + jLine() + jLine() + '</div><button class="chip" style="margin-top:8px" onclick="$(\'jn-lines\').insertAdjacentHTML(\'beforeend\', jLine())">Add a line</button>' +
+    '<div id="jn-tot" class="sub" style="padding:8px 2px">Debits 0 &middot; Credits 0</div><div id="jn-err" class="field-err"></div>' +
+    '<button class="btn" onclick="finJournalSave()">Post journal</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function jRead() {
+  var a = document.querySelectorAll('.jl-a'), d = document.querySelectorAll('.jl-d'), c = document.querySelectorAll('.jl-c'), out = [];
+  for (var i = 0; i < a.length; i++) out.push({ account: a[i].value, debit: d[i].value, credit: c[i].value });
+  return out;
+}
+function jTot() {
+  var n = function (v) { return Number(String(v).replace(/[,\s]/g, '')) || 0; }, L = jRead();
+  var dr = L.reduce(function (t, l) { return t + n(l.debit); }, 0), cr = L.reduce(function (t, l) { return t + n(l.credit); }, 0);
+  $('jn-tot').innerHTML = 'Debits ' + kes(dr) + ' &middot; Credits ' + kes(cr) + (Math.abs(dr - cr) < 0.01 && dr ? ' &middot; <span style="color:var(--ok)">balanced</span>' : dr || cr ? ' &middot; <span style="color:var(--danger)">off by ' + kes(Math.abs(dr - cr)) + '</span>' : '');
+}
+function finJournalSave() {
+  var d = $('jn-d').value;
+  api('saveJournal', S.token, { date: d, type: $('jn-t').value, memo: $('jn-m').value, lines: jRead() })
+    .then(function () { closeSheet(); toast('Journal posted'); showJournals(d.slice(0, 7)); }).catch(function (e) { $('jn-err').textContent = e.message; });
+}
+function finVoid(id) {
+  ask({ title: 'Void ' + id + '?', input: true, placeholder: 'Why?', ok: 'Void', danger: true, required: 'Give a reason.' }).then(function (why) {
+    if (!why) return;
+    api('voidJournal', S.token, id, why).then(function () { toast('Voided'); showJournals(S.jr.month); }).catch(fail);
+  });
+}
+function showFinTax(m) {
+  m = m || todayIso().slice(0, 7); S.arg = m;
+  loading('fintax:' + m);
+  Promise.all([api('getTax', S.token, m), api('getFinance', S.token, m)]).then(function (x) {
+    var t = x[0], f = x[1];
+    app('<main><h2 style="margin-left:4px">Tax</h2>' + finTabs('fintax', m) +
+      navBar(monthName(t.month), "go('fintax','" + shiftMonth(t.month, -1) + "','quiet')", "go('fintax','" + shiftMonth(t.month, 1) + "','quiet')") +
+      '<div class="list">' + line2('Regime', esc(t.regime)) + line2('Gross sales', kesS(t.gross_sales)) + (t.rate ? line2('Rate', t.rate + '%') : '') +
+      '<div class="row"><div><b>Tax for the month</b></div><div><b>' + kesS(t.tax_for_month) + '</b></div></div>' + line2('File and pay on iTax by', fmtDate(t.file_by)) + '</div>' +
+      '<div class="sub" style="padding:8px 4px">' + esc(t.note) + ' When you pay it, record it as a payout (category Other, account 2300) or a Tax journal.</div>' +
+      (f.can_edit ? '<h2 style="margin-left:4px">Tax settings</h2><label>Regime</label><select id="tx-r">' + ['None', 'TOT', 'VAT'].map(function (x) { return '<option' + (x === t.regime || (x === 'None' && t.regime === 'NONE') ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select>' +
+        '<label>Turnover Tax rate (%)</label><input id="tx-t" inputmode="decimal" value="1.5"><label>VAT rate (%)</label><input id="tx-v" inputmode="decimal" value="16">' +
+        '<div id="tx-err" class="field-err"></div><button class="btn" onclick="finTaxSave()">Save tax settings</button>' +
+        '<div class="sub" style="padding:6px 4px">Months already closed keep the tax they were closed with.</div>' : '') + '</main>');
+  }).catch(fail);
+}
+function finTaxSave() {
+  api('saveFinanceSettings', S.token, { tax_regime: $('tx-r').value, tot_rate: $('tx-t').value, vat_rate: $('tx-v').value })
+    .then(function () { toast('Saved'); showFinTax(S.arg); }).catch(function (e) { $('tx-err').textContent = e.message; });
+}
+
+/* ================= Week 5.1: bills, tailor pay, budget and forecast, stock, assets ================= */
+function finTabs2(active) {
+  var tabs = [['bills', 'Bills'], ['fpa', 'Budget & forecast'], ['payrun', 'Tailor pay'], ['stock', 'Fabric stock'], ['assets', 'Machines']];
+  return '<div style="display:flex;gap:6px;overflow-x:auto;margin:-4px 0 12px;padding-bottom:2px">' + tabs.map(function (t) {
+    return '<button class="chip" style="white-space:nowrap' + (t[0] === active ? ';background:var(--gold);color:#111' : '') + '" onclick="go(\'' + t[0] + '\',\'\',\'quiet\')">' + t[1] + '</button>'; }).join('') + '</div>';
+}
+function finHead(title, a1, a2) { return '<main><h2 style="margin-left:4px">' + title + '</h2>' + finTabs(a1 || '', '') + finTabs2(a2 || ''); }
+
+function showBills() {
+  loading('bills');
+  api('listBills', S.token).then(function (r) {
+    S.bills = r;
+    app(finHead('Bills', '', 'bills') +
+      '<div class="cards"><div class="card"><div class="sub">We owe suppliers</div><div class="big" style="font-size:21px">' + kesS(r.owed) + '</div></div>' +
+      '<div class="card"><div class="sub">Overdue</div><div class="big" style="font-size:21px">' + r.rows.filter(function (b) { return b.overdue; }).length + '</div></div></div>' +
+      (r.can_edit ? '<button class="btn" onclick="billNew()">Record a bill</button>' : '') +
+      (r.rows.length ? '<div class="list" style="margin-top:12px">' + r.rows.slice().reverse().map(function (b) {
+        var pill = b.status === 'Paid' ? '<span class="pill gold">Paid</span>' : b.status === 'Voided' ? '<span class="pill">Voided</span>' : b.overdue ? '<span class="pill red">Overdue</span>' : '<span class="pill">' + esc(b.status) + '</span>';
+        return '<div class="row" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><div>' + esc(b.supplier) + '<div class="sub">' + esc(b.description) + ' &middot; ' + esc(b.account) + ' ' + esc(b.account_name) + '</div>' +
+          '<div class="sub">' + esc(b.bill_id) + ' &middot; due ' + fmtDate(String(b.due_date).slice(0, 10)) + '</div></div><div style="text-align:right">' + kesS(b.amount) + '<div>' + pill + '</div></div></div>' +
+          (b.status === 'Unpaid' && r.can_pay ? '<button class="chip" style="margin-top:6px" onclick="billPay(\'' + esc(b.bill_id) + '\')">Pay (send for approval)</button> ' : '') +
+          (b.status === 'Unpaid' && r.can_edit ? '<button class="chip" style="margin-top:6px" onclick="billVoid(\'' + esc(b.bill_id) + '\')">Void</button>' : '') + '</div>'; }).join('') + '</div>'
+        : '<div class="sub" style="padding:10px 4px">No bills yet. Record rent, power, suppliers on credit and other costs here.</div>') + '</main>');
+  }).catch(fail);
+}
+function billNew() {
+  var t = todayIso();
+  sheet('<h3 class="sheet-title">Record a bill</h3><p class="sheet-text">It goes into the books as a cost now and as money owed until it is paid.</p>' +
+    '<label>From (supplier)</label><input id="bl-s" placeholder="e.g. Kenya Power"><label>What for</label><input id="bl-d" placeholder="e.g. Power for January">' +
+    '<label>Amount (KES)</label><input id="bl-a" inputmode="numeric"><label>What kind of cost</label><select id="bl-c">' +
+    S.bills.accounts.map(function (a) { return '<option value="' + a.code + '">' + a.code + ' ' + esc(a.name) + '</option>'; }).join('') + '</select>' +
+    '<div class="cards"><div><label>Bill date</label><input type="date" id="bl-bd" value="' + t + '"></div><div><label>Due date</label><input type="date" id="bl-dd" value="' + t + '"></div></div>' +
+    '<div id="bl-err" class="field-err"></div><button class="btn" onclick="billSave()">Save bill</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function billSave() {
+  api('saveBill', S.token, { supplier: $('bl-s').value, description: $('bl-d').value, amount: $('bl-a').value, account: $('bl-c').value, bill_date: $('bl-bd').value, due_date: $('bl-dd').value })
+    .then(function () { closeSheet(); toast('Bill saved'); showBills(); }).catch(function (e) { $('bl-err').textContent = e.message; });
+}
+function billPay(id) {
+  sheet('<h3 class="sheet-title">Pay ' + esc(id) + '</h3><p class="sheet-text">This sends a payout for approval. The other person approves; then pay from the M-PESA Business app and record the code in Payouts.</p>' +
+    '<label>How</label><select id="bp-m">' + ['Paybill', 'Till', 'M-Pesa number', 'Bank', 'Cash'].map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select>' +
+    '<label>Number (Paybill, Till, phone or bank account)</label><input id="bp-a"><label>Account number or bank and branch (if needed)</label><input id="bp-r">' +
+    '<div id="bp-err" class="field-err"></div><button class="btn" onclick="billPaySave(\'' + esc(id) + '\')">Send for approval</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function billPaySave(id) {
+  api('payBill', S.token, id, { method: $('bp-m').value, account: $('bp-a').value, account_ref: $('bp-r').value })
+    .then(function () { closeSheet(); toast('Sent to Payouts for approval'); showBills(); }).catch(function (e) { $('bp-err').textContent = e.message; });
+}
+function billVoid(id) {
+  ask({ title: 'Void ' + id + '?', input: true, placeholder: 'Why?', ok: 'Void', danger: true, required: 'Give a reason.' }).then(function (why) {
+    if (why) api('voidBill', S.token, id, why).then(function () { toast('Voided'); showBills(); }).catch(fail);
+  });
+}
+
+function showPayRun(m) {
+  m = m || todayIso().slice(0, 7); S.arg = m;
+  var from = m + '-01', to = isoAdd(shiftMonth(m, 1) + '-01', -1);
+  loading('payrun:' + m);
+  api('getPayRun', S.token, from, to).then(function (r) {
+    S.payrun = r;
+    app(finHead('Tailor pay', '', 'payrun') + navBar(monthName(m), "go('payrun','" + shiftMonth(m, -1) + "','quiet')", "go('payrun','" + shiftMonth(m, 1) + "','quiet')") +
+      '<div class="cards"><div class="card"><div class="sub">Earned this month</div><div class="big" style="font-size:21px">' + kesS(r.total_earned) + '</div></div>' +
+      '<div class="card"><div class="sub">Owed now</div><div class="big" style="font-size:21px">' + kesS(r.total_owed) + '</div><div class="sub">paid ' + kesS(r.total_paid) + ' this month</div></div></div>' +
+      r.tailors.map(function (t, i) {
+        return '<h2 style="margin-left:4px">' + esc(t.name) + '</h2><div class="list">' +
+          t.pieces.map(function (p) { return line2(esc(p.order_no) + ' &middot; ' + esc(p.garment) + (p.qty > 1 ? ' x' + p.qty : '') + '<div class="sub">finished ' + fmtDate(p.finished) + (p.rate ? '' : ' &middot; no piece rate') + '</div>', kesS(p.amount)); }).join('') +
+          t.adjustments.map(function (a) { return line2('Adjustment ' + esc(a.order_no) + '<div class="sub">' + esc(a.reason) + '</div>', kesS(a.amount)); }).join('') +
+          (t.pieces.length || t.adjustments.length ? '' : '<div class="row"><div class="sub">Nothing finished this month.</div></div>') +
+          '<div class="row"><div><b>Earned</b></div><div><b>' + kesS(t.earned) + '</b></div></div>' + line2('Paid this month', kesS(t.paid_total)) +
+          line2('Owed now', '<b>' + kesS(t.owed_now) + '</b>') + '</div>' +
+          (t.missing_rates.length ? '<div class="sub" style="padding:6px 4px">No piece rate for: ' + t.missing_rates.map(esc).join(', ') + '. Add it in the PieceRates tab.</div>' : '') +
+          '<button class="btn ghost" onclick="payslip(' + i + ')">Share statement</button>';
+      }).join('') + '<div class="sub" style="padding:10px 4px">To pay a tailor, open More &gt; Payouts: what each tailor is owed is listed there, ready to request.</div></main>');
+  }).catch(fail);
+}
+function payslip(i) {
+  var t = S.payrun.tailors[i], r = S.payrun;
+  var txt = 'House of Nemak\u2019s: piece-rate statement\n' + t.name + ' \u00b7 ' + fmtDate(r.from) + ' to ' + fmtDate(r.to) + '\n\n' +
+    t.pieces.map(function (p) { return p.order_no + ' ' + p.garment + (p.qty > 1 ? ' x' + p.qty : '') + ': KES ' + Math.round(p.amount).toLocaleString(); }).join('\n') +
+    (t.adjustments.length ? '\n' + t.adjustments.map(function (a) { return 'Adjustment ' + a.order_no + ': KES ' + a.amount.toLocaleString(); }).join('\n') : '') +
+    '\n\nEarned: KES ' + Math.round(t.earned).toLocaleString() + '\nPaid: KES ' + Math.round(t.paid_total).toLocaleString() + '\nOwed now: KES ' + Math.round(t.owed_now).toLocaleString() + '\n\nThank you for your work.';
+  var phone = String(t.phone || '').replace(/\D/g, '');
+  window.open('https://wa.me/' + phone + '?text=' + encodeURIComponent(txt), '_blank');
+}
+
+function showFpa(m) {
+  m = m || todayIso().slice(0, 7); S.arg = m;
+  loading('fpa:' + m);
+  api('getFpa', S.token, m).then(function (f) {
+    S.fpa = f;
+    var v = function (n, good) { return '<span style="color:' + (n >= 0 ? 'var(--ok)' : 'var(--danger)') + '">' + (n >= 0 ? '+' : '&minus;') + kes(Math.abs(Math.round(n))) + '</span>'; };
+    var wk = f.forecast.weeks, maxC = Math.max.apply(null, wk.map(function (w) { return Math.abs(w.closing); }).concat([1]));
+    var chart = '<svg viewBox="0 0 330 120" style="width:100%;height:auto" role="img" aria-label="Cash forecast, 13 weeks"><line x1="0" y1="100" x2="330" y2="100" stroke="#2C2C2C"/>' +
+      wk.map(function (w, i) { var hgt = Math.abs(w.closing) / maxC * 90; return '<rect x="' + (i * 25 + 4) + '" y="' + (w.closing >= 0 ? 100 - hgt : 100) + '" width="18" height="' + Math.max(hgt, 1) + '" rx="3" fill="' + (w.closing >= 0 ? '#CDA460' : '#E26D5A') + '"/><text x="' + (i * 25 + 13) + '" y="114" fill="#A39E93" font-size="9" text-anchor="middle">' + w.week + '</text>'; }).join('') + '</svg>';
+    var k = f.kpis, be = f.break_even, t = f.totals;
+    app(finHead('Budget and forecast', '', 'fpa') + navBar(monthName(f.month), "go('fpa','" + shiftMonth(f.month, -1) + "','quiet')", "go('fpa','" + shiftMonth(f.month, 1) + "','quiet')") +
+      '<div class="cards"><div class="card"><div class="sub">Avg order</div><div class="big" style="font-size:20px">' + kesS(k.avg_order) + '</div></div>' +
+      '<div class="card"><div class="sub">Orders this month</div><div class="big" style="font-size:20px">' + k.orders_month + '</div></div>' +
+      '<div class="card"><div class="sub">Repeat clients</div><div class="big" style="font-size:20px">' + k.repeat_rate + '%</div></div>' +
+      '<div class="card"><div class="sub">Days to collect</div><div class="big" style="font-size:20px">' + k.days_to_collect + '</div></div></div>' +
+      '<h2 style="margin-left:4px">Break-even</h2><div class="list">' + line2('Monthly running costs (' + esc(be.basis) + ')', kesS(be.fixed_costs)) +
+      line2('Kept from each shilling of sales', be.contribution_margin + '%') +
+      '<div class="row"><div><b>Sales needed a month</b></div><div><b>' + (be.sales_needed === null ? 'Not enough data yet' : kesS(be.sales_needed)) + '</b></div></div>' +
+      (be.orders_needed ? line2('That is about', be.orders_needed + ' orders at ' + kesS(be.avg_order)) : '') + '</div>' +
+      '<h2 style="margin-left:4px">Cash, next 13 weeks</h2><div class="card">' + chart + '<div class="sub" style="text-align:center">Week numbers; gold = cash at the end of the week</div></div>' +
+      '<div class="list" style="margin-top:10px">' + line2('Cash now', kesS(f.forecast.start_cash)) + line2('In 13 weeks', kesS(f.forecast.end_cash)) +
+      line2('Lowest point', kesS(f.forecast.lowest.cash) + ' (week of ' + fmtDate(f.forecast.lowest.starts) + ')') + '</div>' +
+      '<div class="sub" style="padding:6px 4px">Money in: balances on open orders by their due dates. Money out: tailor piece rates, unpaid bills, tax and running costs from the budget (or recent months).</div>' +
+      '<h2 style="margin-left:4px">Budget against actual</h2>' + (t.has_budget ? '' : '<div class="sub" style="padding:0 4px 8px">No budget for this month yet.</div>') +
+      '<div class="list">' + f.rows.map(function (x) {
+        return '<div class="row"><div>' + esc(x.name) + '<div class="sub">budget ' + kesS(x.budget) + ' &middot; YTD ' + kesS(x.ytd) + ' of ' + kesS(x.ytd_budget) + '</div></div>' +
+          '<div style="text-align:right">' + kesS(x.actual) + '<div class="sub">' + (x.budget ? v(x.variance) : '') + '</div></div></div>'; }).join('') +
+      '<div class="row"><div><b>Profit</b><div class="sub">budget ' + kesS(t.budget) + ' &middot; YTD ' + kesS(t.ytd) + ' of ' + kesS(t.ytd_budget) + '</div></div><div><b>' + kesS(t.actual) + '</b></div></div></div>' +
+      '<button class="btn ghost" onclick="budgetEdit()">' + (S.user.role === 'CFO' ? 'Set the budget' : 'See the budget') + '</button>' +
+      '<h2 style="margin-left:4px">What if?</h2><div class="card"><div class="sub">Based on an average month: sales ' + kesS(f.base.sales) + ', cost of sales ' + kesS(f.base.cogs) + ', running costs ' + kesS(f.base.expenses) + '.</div>' +
+      '<label>Prices change by (%)</label><input id="wi-p" type="range" min="-30" max="50" value="0" oninput="whatIf()"><label>Number of orders changes by (%)</label><input id="wi-v" type="range" min="-50" max="100" value="0" oninput="whatIf()">' +
+      '<label>Running costs change by (%)</label><input id="wi-c" type="range" min="-30" max="50" value="0" oninput="whatIf()"><div id="wi-out" style="margin-top:10px"></div></div></main>');
+    whatIf();
+  }).catch(fail);
+}
+function whatIf() {
+  var b = S.fpa.base, p = +$('wi-p').value / 100, v = +$('wi-v').value / 100, c = +$('wi-c').value / 100;
+  var sales = b.sales * (1 + p) * (1 + v), cogs = b.cogs * (1 + v), exp = b.expenses * (1 + c), profit = sales - cogs - exp, base = b.sales - b.cogs - b.expenses;
+  $('wi-out').innerHTML = '<div class="sub">Prices ' + (p >= 0 ? '+' : '') + Math.round(p * 100) + '% &middot; orders ' + (v >= 0 ? '+' : '') + Math.round(v * 100) + '% &middot; costs ' + (c >= 0 ? '+' : '') + Math.round(c * 100) + '%</div>' +
+    line2('Monthly sales', kesS(sales)) + line2('Monthly profit', '<b>' + kesS(profit) + '</b>') + line2('Change from today', (profit - base >= 0 ? '+' : '&minus;') + kes(Math.abs(Math.round(profit - base))));
+}
+function budgetEdit() {
+  api('getBudget', S.token, S.fpa.month).then(function (b) {
+    var ro = !b.can_edit;
+    sheet('<h3 class="sheet-title">Budget: ' + monthName(b.month) + '</h3><p class="sheet-text">Monthly amounts in KES. Income is what you expect to sell; costs are what you expect to spend.</p>' +
+      b.lines.map(function (l) { return '<label>' + esc(l.code) + ' ' + esc(l.name) + '</label><input class="bd-i" data-code="' + l.code + '" inputmode="numeric" value="' + (l.amount || '') + '"' + (ro ? ' disabled' : '') + '>'; }).join('') +
+      (ro ? '' : '<label>Use these amounts for</label><select id="bd-n"><option value="1">This month only</option><option value="3">The next 3 months</option><option value="12">The next 12 months</option></select>' +
+        '<div id="bd-err" class="field-err"></div><button class="btn" onclick="budgetSave()">Save budget</button>') + '<button class="btn plain" onclick="closeSheet()">Close</button>');
+  }).catch(fail);
+}
+function budgetSave() {
+  var lines = Array.prototype.map.call(document.querySelectorAll('.bd-i'), function (x) { return { code: x.getAttribute('data-code'), amount: x.value || '0' }; });
+  api('saveBudget', S.token, S.fpa.month, lines, $('bd-n').value).then(function () { closeSheet(); toast('Budget saved'); showFpa(S.fpa.month); })
+    .catch(function (e) { $('bd-err').textContent = e.message; });
+}
+
+function showStock() {
+  loading('stock');
+  api('getStock', S.token).then(function (r) {
+    S.stock = r;
+    app(finHead('Fabric stock', '', 'stock') +
+      '<div class="cards"><div class="card"><div class="sub">Stock value</div><div class="big" style="font-size:21px">' + kesS(r.value) + '</div><div class="sub">in the books ' + kesS(r.books_value) + '</div></div>' +
+      '<div class="card"><div class="sub">Running low</div><div class="big" style="font-size:21px">' + r.low + '</div></div></div>' +
+      (r.can_edit ? '<div class="cards" style="margin-top:10px"><button class="btn" style="margin:0" onclick="matNew()">Add a fabric</button><button class="btn ghost" style="margin:0" onclick="stockCount()">Stock take</button></div>' : '') +
+      (r.materials.length ? '<div class="list" style="margin-top:12px">' + r.materials.map(function (m) {
+        return '<div class="row" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><div>' + esc(m.name) + (m.low ? ' <span class="pill red">Low</span>' : '') +
+          '<div class="sub">' + m.on_hand + ' ' + esc(m.unit) + ' &middot; ' + kesS(m.unit_cost) + ' each &middot; reorder at ' + (m.reorder_level || 0) + '</div></div><div>' + kesS(m.value) + '</div></div>' +
+          (r.can_edit ? '<button class="chip" style="margin-top:6px" onclick="stockIn(\'' + esc(m.material_id) + '\')">Received</button> <button class="chip" style="margin-top:6px" onclick="stockUse(\'' + esc(m.material_id) + '\')">Use on an order</button>' : '') + '</div>'; }).join('') + '</div>'
+        : '<div class="sub" style="padding:10px 4px">No fabrics yet. Add the ones you keep in stock.</div>') +
+      (r.moves.length ? '<h2 style="margin-left:4px">Recent movements</h2><div class="list">' + r.moves.slice(0, 15).map(function (x) {
+        return line2(esc(x.kind) + ' &middot; ' + esc(x.material_id) + (x.order_no ? ' &middot; ' + esc(x.order_no) : '') + '<div class="sub">' + fmtDate(String(x.date).slice(0, 10)) + ' &middot; ' + esc(x.done_by) + '</div>', (x.quantity > 0 ? '+' : '') + x.quantity + ' &middot; ' + kesS(x.value)); }).join('') + '</div>' : '') +
+      '<div class="sub" style="padding:10px 4px">Pay for fabric as a bill or a payout booked to 1200 (stock). It moves to cost when used on an order.</div></main>');
+  }).catch(fail);
+}
+function matNew() {
+  sheet('<h3 class="sheet-title">Add a fabric or material</h3><label>Name</label><input id="mt-n" placeholder="e.g. Navy wool suiting"><label>Type</label><select id="mt-t"><option>Fabric</option><option>Lining</option><option>Thread</option><option>Buttons and zips</option><option>Packaging</option><option>Other</option></select>' +
+    '<label>Unit</label><select id="mt-u"><option>metre</option><option>yard</option><option>piece</option><option>roll</option><option>pack</option></select><label>Reorder when down to</label><input id="mt-r" inputmode="decimal" value="0">' +
+    '<div id="mt-err" class="field-err"></div><button class="btn" onclick="matSave()">Save</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function matSave() {
+  api('saveMaterial', S.token, { name: $('mt-n').value, type: $('mt-t').value, unit: $('mt-u').value, reorder_level: $('mt-r').value })
+    .then(function () { closeSheet(); toast('Saved'); showStock(); }).catch(function (e) { $('mt-err').textContent = e.message; });
+}
+function stockIn(id) {
+  sheet('<h3 class="sheet-title">Stock received</h3><label>Quantity</label><input id="si-q" inputmode="decimal"><label>Cost per unit (KES)</label><input id="si-c" inputmode="decimal"><label>From / note</label><input id="si-n">' +
+    '<div id="si-err" class="field-err"></div><button class="btn" onclick="api(\'receiveStock\', S.token, \'' + esc(id) + '\', $(\'si-q\').value, $(\'si-c\').value, $(\'si-n\').value).then(function () { closeSheet(); toast(\'Stock added\'); showStock(); }).catch(function (e) { $(\'si-err\').textContent = e.message; })">Save</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function stockUse(id) {
+  sheet('<h3 class="sheet-title">Use on an order</h3><label>Order number</label><input id="su-o" placeholder="N-0012" autocapitalize="characters"><label>Quantity used</label><input id="su-q" inputmode="decimal">' +
+    '<div id="su-err" class="field-err"></div><button class="btn" onclick="api(\'issueStock\', S.token, \'' + esc(id) + '\', $(\'su-o\').value.trim().toUpperCase(), $(\'su-q\').value).then(function () { closeSheet(); toast(\'Recorded on the order\'); showStock(); }).catch(function (e) { $(\'su-err\').textContent = e.message; })">Save</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function stockCount() {
+  sheet('<h3 class="sheet-title">Stock take</h3><p class="sheet-text">Count what is on the shelf. Leave blank what you did not count. Differences go to the books as fabric used (or found).</p>' +
+    S.stock.materials.map(function (m) { return '<label>' + esc(m.name) + ' (system: ' + m.on_hand + ' ' + esc(m.unit) + ')</label><input class="sc-i" data-id="' + esc(m.material_id) + '" inputmode="decimal">'; }).join('') +
+    '<label>Note</label><input id="sc-n" placeholder="e.g. End of January count"><div id="sc-err" class="field-err"></div><button class="btn" onclick="stockCountSave()">Save counts</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function stockCountSave() {
+  var c = Array.prototype.map.call(document.querySelectorAll('.sc-i'), function (x) { return { material_id: x.getAttribute('data-id'), counted: x.value }; });
+  api('stockTake', S.token, c, $('sc-n').value).then(function () { closeSheet(); toast('Stock take saved'); showStock(); }).catch(function (e) { $('sc-err').textContent = e.message; });
+}
+
+function showAssets() {
+  loading('assets');
+  api('listAssets', S.token).then(function (r) {
+    app(finHead('Machines and equipment', '', 'assets') +
+      '<div class="cards"><div class="card"><div class="sub">Cost</div><div class="big" style="font-size:21px">' + kesS(r.total_cost) + '</div></div>' +
+      '<div class="card"><div class="sub">Worth now (book value)</div><div class="big" style="font-size:21px">' + kesS(r.total_book) + '</div></div></div>' +
+      (r.can_edit ? '<button class="btn" onclick="assetNew()">Add a machine or equipment</button>' : '') +
+      (r.rows.length ? '<div class="list" style="margin-top:12px">' + r.rows.map(function (x) {
+        return '<div class="row" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><div>' + esc(x.name) + (x.status === 'Disposed' ? ' <span class="pill">Disposed</span>' : '') +
+          '<div class="sub">' + esc(x.category) + ' &middot; bought ' + fmtDate(String(x.bought_on).slice(0, 10)) + ' &middot; ' + kesS(x.monthly) + '/month over ' + x.life_months + ' months</div></div>' +
+          '<div style="text-align:right">' + kesS(x.book_value) + '<div class="sub">of ' + kesS(x.cost) + '</div></div></div>' +
+          (r.can_edit && x.status !== 'Disposed' ? '<button class="chip" style="margin-top:6px" onclick="assetDispose(\'' + esc(x.asset_id) + '\')">Sold or written off</button>' : '') + '</div>'; }).join('') + '</div>'
+        : '<div class="sub" style="padding:10px 4px">List sewing machines, overlockers, irons, mannequins and other equipment. Depreciation posts itself at each month end.</div>') +
+      '<div class="sub" style="padding:10px 4px">Pay for new equipment as a bill or payout booked to 1500. Equipment owned before the books started goes in the opening balances journal.</div></main>');
+  }).catch(fail);
+}
+function assetNew() {
+  sheet('<h3 class="sheet-title">Add a machine or equipment</h3><label>Name</label><input id="as-n" placeholder="e.g. Singer industrial straight stitch"><label>Category</label><select id="as-c"><option>Machines</option><option>Furniture</option><option>Electronics</option><option>Tools</option><option>Other</option></select>' +
+    '<label>Bought on</label><input type="date" id="as-d" value="' + todayIso() + '"><label>Cost (KES)</label><input id="as-k" inputmode="numeric"><label>Useful life (months)</label><input id="as-l" inputmode="numeric" value="60">' +
+    '<label>Worth at the end (KES, optional)</label><input id="as-s" inputmode="numeric" value="0"><div id="as-err" class="field-err"></div><button class="btn" onclick="assetSave()">Save</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function assetSave() {
+  api('saveAsset', S.token, { name: $('as-n').value, category: $('as-c').value, bought_on: $('as-d').value, cost: $('as-k').value, life_months: $('as-l').value, salvage: $('as-s').value })
+    .then(function () { closeSheet(); toast('Saved'); showAssets(); }).catch(function (e) { $('as-err').textContent = e.message; });
+}
+function assetDispose(id) {
+  ask({ title: 'Sold or written off?', input: true, placeholder: 'What happened (and price if sold)?', ok: 'Save', danger: true, required: 'Say what happened.' }).then(function (why) {
+    if (why) api('disposeAsset', S.token, id, todayIso(), why).then(function () { toast('Saved'); showAssets(); }).catch(fail);
+  });
+}
+
 /* ---------- M-Pesa: ask the client to pay from their phone ---------- */
 function mpesaRequest() {
   var r = S.order, o = r.order;
@@ -2418,6 +2860,7 @@ function payoutNew(owedIndex) {
     '<div id="po-ref-w" style="display:none"><label id="po-ref-l">Account number</label><input id="po-ref"></div>' +
     '<label>Amount (KES)</label><input id="po-amt" inputmode="numeric" value="' + (t && t.amount ? t.amount : '') + '">' +
     '<label>Category</label><select id="po-cat">' + opt(d.categories, t ? 'Tailoring (piece rate)' : 'Fabric and materials') + '</select>' +
+    (d.gl_accounts ? '<label>Book it to (for the accounts)</label><select id="po-gl"><option value="">Same as the category</option>' + d.gl_accounts.map(function (g) { return '<option value="' + g.code + '">' + g.code + ' ' + esc(g.name) + '</option>'; }).join('') + '</select>' : '') +
     '<label>What it is for</label><input id="po-why" value="' + esc(t ? 'Piece rate for ' + t.orders.length + ' garment(s)' : '') + '">' +
     '<label>Order number(s), optional</label><input id="po-orders" value="' + esc(t ? t.orders.join(', ') : '') + '">' +
     '<input type="hidden" id="po-tailor" value="' + esc(t ? t.tailor_id : '') + '">' +
@@ -2433,7 +2876,7 @@ function payoutSave() {
   var b = $('po-go'); b.disabled = true;
   api('requestPayout', S.token, { payee_type: $('po-type').value, payee_name: $('po-name').value, method: $('po-method').value,
     account: $('po-acc').value, account_ref: $('po-ref').value, amount: $('po-amt').value, category: $('po-cat').value,
-    reason: $('po-why').value, order_no: $('po-orders').value, tailor_id: $('po-tailor').value }).then(function (r) {
+    reason: $('po-why').value, order_no: $('po-orders').value, tailor_id: $('po-tailor').value, gl_account: $('po-gl') ? $('po-gl').value : '' }).then(function (r) {
     closeSheet(); toast('Payout ' + r.payout_id + ' sent for approval'); showPayouts();
   }).catch(function (e) { b.disabled = false; $('po-err').textContent = e.message; });
 }
