@@ -588,6 +588,7 @@ var ONLINE_ONLY_MSG = {
   decidePayout: 'Approving a payout needs the internet.',
   markPayoutPaid: 'Recording a payout needs the internet.',
   cancelPayout: 'Cancelling a payout needs the internet.',
+  changePin: 'Changing your PIN needs the internet.', revokeSession: 'Signing out a phone needs the internet.', signOutOthers: 'Signing out phones needs the internet.',
   saveBill: 'Recording a bill needs the internet.', payBill: 'Paying a bill needs the internet.', saveBudget: 'Saving the budget needs the internet.',
   receiveStock: 'Stock changes need the internet.', issueStock: 'Stock changes need the internet.', stockTake: 'A stock take needs the internet.', saveAsset: 'Changing assets needs the internet.',
   saveJournal: 'Posting a journal needs the internet.', closeMonth: 'Closing a month needs the internet.', reopenMonth: 'Reopening a month needs the internet.',
@@ -665,7 +666,7 @@ function readThrough(fn, args) {
 }
 /* Speed: a screen opened before shows its saved copy at once, while the fresh answer loads. If anything
    changed, the screen quietly redraws (never while someone is typing or a panel is open). */
-var INSTANT = /^(getDashboard|listBills|getPayRun|getFpa|getStock|listAssets|getBudget|getFinance|getStatements|getLedger|listJournals|getTax|getHome|getOrder|getClient|listOrders|listClients|getBoard|getProfit|getMonthPack|getFittings|listPayouts|getOrderOptions|getTemplates|listUnmatched)$/;
+var INSTANT = /^(listSessions|getDashboard|listBills|getPayRun|getFpa|getStock|listAssets|getBudget|getFinance|getStatements|getLedger|listJournals|getTax|getHome|getOrder|getClient|listOrders|listClients|getBoard|getProfit|getMonthPack|getFittings|listPayouts|getOrderOptions|getTemplates|listUnmatched)$/;
 function instant(fn, args, key, net) {
   if (!INSTANT.test(fn)) return net;
   if (fn === 'getOrder' && OFF.fresh && OFF.fresh[args[1]]) { delete OFF.fresh[args[1]]; return net; }
@@ -1012,9 +1013,10 @@ function renderNav() {
 }
 
 var TABS = { home: 1, clients: 1, orders: 1, more: 1 };
-var VIEW_NAMES = { bills: 'Bills', payrun: 'Tailor pay', fpa: 'Budget', stock: 'Stock', assets: 'Machines', finance: 'Finance', statements: 'Statements', ledger: 'Accounts', journals: 'Journals', fintax: 'Tax', profit: 'Profit', fittings: 'Fittings', cashup: 'Cash-up', pack: 'Report', payouts: 'Payouts', board: 'Overview', home: 'Home', clients: 'Clients', client: 'Client', orders: 'Orders', order: 'Order', more: 'More',
+var VIEW_NAMES = { security: 'Security', bills: 'Bills', payrun: 'Tailor pay', fpa: 'Budget', stock: 'Stock', assets: 'Machines', finance: 'Finance', statements: 'Statements', ledger: 'Accounts', journals: 'Journals', fintax: 'Tax', profit: 'Profit', fittings: 'Fittings', cashup: 'Cash-up', pack: 'Report', payouts: 'Payouts', board: 'Overview', home: 'Home', clients: 'Clients', client: 'Client', orders: 'Orders', order: 'Order', more: 'More',
   measure: 'Measurements', 'client-form': 'Client', 'order-form': 'Order', pay: 'Payment', unmatched: 'Payments' };
 function go(view, arg, back) {
+  if (S.user && S.user.pin_weak === 'Yes' && S.token) return showSetPin();   // own PIN first
   S.stack = S.stack || [];
   if (TABS[view] && !back) { S.stack = []; S.anim = 'fade'; }
   else if (back === 'quiet') S.anim = false;
@@ -1049,6 +1051,7 @@ function go(view, arg, back) {
   if (view === 'fpa') return showFpa(arg);
   if (view === 'stock') return showStock();
   if (view === 'assets') return showAssets();
+  if (view === 'security') return showSecurity();
 }
 
 function goBack() {
@@ -1167,7 +1170,7 @@ function showLogin() {
     '<img class="mark" src="' + LOGO + '" alt="House of Nemak&#8217;s">' +
     '<h1>Nemak&#8217;s Hub</h1><div class="tagline">Si Nguo Tu, Ni Feeling!</div>' +
     '<label for="lg-id">Phone or email</label><input id="lg-id" autocomplete="username" inputmode="email" placeholder="0712 345 678">' +
-    '<label for="lg-pin">PIN</label><input id="lg-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" placeholder="4 to 8 digits">' +
+    '<label for="lg-pin">PIN</label><input id="lg-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" placeholder="Your PIN">' +
     '<button class="btn" id="lg-btn" onclick="doLogin()">Sign in</button>' +
     (installWanted() ? '<button class="login-install" onclick="installApp()">' + I_PLUS + ' Get the app on this phone</button>' : '') +
     '</div>');
@@ -1179,7 +1182,7 @@ function showLogin() {
 function doLogin() {
   var id = $('lg-id').value.trim(), pin = $('lg-pin').value.trim(), btn = $('lg-btn');
   btn.disabled = true; btn.textContent = 'Signing in...';
-  api('login', id, pin).then(function (r) {
+  api('login', id, pin, deviceId(), deviceName()).then(function (r) {
     S.token = r.token; S.user = r.user; store.set('nh_user', JSON.stringify(r.user));
     store.set('nh_token', r.token); store.set('nh_login', id);
     go('home');
@@ -1210,7 +1213,7 @@ function showHome() {
     S.todo = h.todo;
     var todo = h.todo.map(function (t, i) {
       var pill = t.kind === 'birthday' ? '<span class="pill gold">🎂 Today</span>' : t.kind === 'message' ? '<span class="pill gold">WhatsApp</span>' : t.kind === 'measure' ? '<span class="pill gold">Measure</span>' :
-        t.kind === 'unmatched' ? '<span class="pill red">Match</span>' : t.kind === 'cashup' ? '<span class="pill gold">Cash-up</span>' : t.kind === 'fittings' ? '<span class="pill gold">Fittings</span>' : t.urgent ? '<span class="pill red">' + (/^Late:/.test(t.title) ? 'Late' : 'Late fee') + '</span>' : '<span class="pill">Open</span>';
+        t.kind === 'unmatched' ? '<span class="pill red">Match</span>' : t.kind === 'cashup' ? '<span class="pill gold">Cash-up</span>' : t.kind === 'security' ? '<span class="pill red">Check</span>' : t.kind === 'fittings' ? '<span class="pill gold">Fittings</span>' : t.urgent ? '<span class="pill red">' + (/^Late:/.test(t.title) ? 'Late' : 'Late fee') + '</span>' : '<span class="pill">Open</span>';
       return '<div class="row tap" onclick="doTodo(' + i + ')"><div>' + esc(t.title) +
         '<div class="sub">' + esc(t.who) + (t.order_no ? ' &middot; ' + esc(t.order_no) : '') + '</div></div>' + pill + '</div>';
     }).join('');
@@ -1301,6 +1304,7 @@ function doTodo(i) {
   if (t.kind === 'measure') return go('measure', t.client_id);
   if (t.kind === 'payouts') return go('payouts');
   if (t.kind === 'cashup') return go('cashup', t.day);
+  if (t.kind === 'security') return go('security');
   if (t.kind === 'fittings') return go('fittings');
   if (t.kind === 'birthday') return openBirthday(t.client_id);
   if (t.kind === 'unmatched') { (S.stack = S.stack || []).push({ view: S.view, arg: S.arg }); S.view = 'unmatched'; S.arg = null; S.anim = 'push'; renderNav(); return showAssign(t.payment_id); }
@@ -2076,6 +2080,7 @@ function showMore() {
     '<div class="row tap" onclick="showPromises()"><div>Our six promises<div class="sub">What every client can expect. Share it on WhatsApp</div></div></div>' +
     (canInstallHere() ? (isInstalled() ? '<div class="row"><div>App<div class="sub">Installed on this phone</div></div><span class="pill gold">&#10003;</span></div>' : '<div class="row tap" onclick="installApp()"><div>Install the app<div class="sub">Put Nemak’s Hub on this phone’s home screen</div></div><span class="pill gold">Get</span></div>') + (isStaff() ? '<div class="row tap" onclick="shareInvite()"><div>Invite someone to the app<div class="sub">Sends the install link on WhatsApp. Give the PIN separately</div></div></div>' : '') : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'board\')"><div>Business overview<div class="sub">Money in, orders, promises kept, the workroom</div></div><span class="pill gold">Open</span></div>' : '') +
+    '<div class="row tap" onclick="go(\'security\')"><div>Security and sign-ins<div class="sub">Your PIN, phones signed in, sign out a lost phone</div></div><span class="pill gold">Open</span></div>' +
     (isStaff() ? '<div class="row tap" onclick="go(\'finance\')"><div>Finance<div class="sub">The books: cash, profit and loss, balance sheet, cash flow, tax, month close</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'pack\')"><div>Monthly report<div class="sub">One page: sales, profit, who owes us, promises kept. Share or print</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'profit\')"><div>Profit<div class="sub">What each order made after the tailor, fabric and adjustments</div></div><span class="pill gold">Open</span></div>' : '') +
@@ -2083,7 +2088,7 @@ function showMore() {
     (isStaff() ? '<div class="row tap" onclick="go(\'cashup\')"><div>Cash-up<div class="sub">End of day: count the Till and cash against what was recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'payouts\')"><div>Payouts<div class="sub">Pay tailors and suppliers: requested, approved by the other, paid, recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 5.4 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 5.5 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
 }
 
@@ -2948,6 +2953,76 @@ function dashShare() {
   }).catch(function (e) { p.style.display = 'none'; fail(e); });
 }
 
+/* ================= Week 5.5: security ================= */
+function deviceId() {
+  var d = store.get('nh_dev');
+  if (!d) { d = 'dev-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12); store.set('nh_dev', d); }
+  return d;
+}
+function deviceName() {
+  var ua = navigator.userAgent || '';
+  var os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Windows/.test(ua) ? 'Windows computer' : /Mac OS X/.test(ua) ? 'Mac' : 'Device';
+  var br = /Edg\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /Firefox/.test(ua) ? 'Firefox' : 'browser';
+  return os + ' (' + (isInstalled() ? 'app' : br) + ')';
+}
+function showSetPin() {
+  $('nav-slot').innerHTML = '';
+  var first = (S.user && S.user.first_name) || '';
+  app('<div class="login"><img class="mark" src="' + LOGO + '" alt="">' +
+    '<h1>Choose your own PIN</h1><div class="tagline" style="font-style:normal">' + (first ? esc(first) + ', for' : 'For') + ' the safety of the business, everyone now has their own 6-digit PIN.</div>' +
+    '<div class="sub" style="text-align:left;margin:8px 0 4px">Not allowed: a year or date, a run like 123456, one digit repeated, a pattern like 121212, the end of your phone number, or anyone else\u2019s PIN.</div>' +
+    '<label for="sp-old">Your current PIN</label><input id="sp-old" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8">' +
+    '<label for="sp-new">New PIN (6 digits)</label><input id="sp-new" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6">' +
+    '<label for="sp-new2">New PIN again</label><input id="sp-new2" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6">' +
+    '<div id="sp-err" class="field-err" role="alert"></div><button class="btn" id="sp-go" onclick="setPinSave()">Save my PIN</button>' +
+    '<button class="btn plain" onclick="signOut()">Sign out</button></div>');
+}
+function setPinSave() {
+  var o = $('sp-old').value.trim(), n = $('sp-new').value.trim(), n2 = $('sp-new2').value.trim(), b = $('sp-go');
+  if (n !== n2) { $('sp-err').textContent = 'The two new PINs are not the same.'; return; }
+  b.disabled = true; b.textContent = 'Saving...';
+  api('changePin', S.token, o, n).then(function (u) {
+    S.user = Object.assign({}, S.user, u, { pin_weak: '' }); store.set('nh_user', JSON.stringify(S.user));
+    toast('Your PIN is saved. Keep it to yourself.'); RCACHE = {}; go('home');
+  }).catch(function (e) { b.disabled = false; b.textContent = 'Save my PIN'; $('sp-err').textContent = e.message; });
+}
+function showSecurity() {
+  loading('security');
+  api('listSessions', S.token).then(function (r) {
+    app('<main><h2 style="margin-left:4px">Security and sign-ins</h2>' +
+      '<div class="list">' + line2('Your PIN', r.pin_set_at ? 'Your own, set ' + fmtDate(String(r.pin_set_at).slice(0, 10)) : '<span style="color:var(--danger)">Not set yet</span>') + '</div>' +
+      '<button class="btn ghost" onclick="pinChangeSheet()">Change my PIN</button>' +
+      '<h2 style="margin-left:4px">' + (r.all ? 'Phones signed in (everyone)' : 'Your phones signed in') + '</h2><div class="list">' + r.sessions.map(function (x) {
+        return '<div class="row" style="min-height:44px"><div>' + (r.all ? esc(x.name) + ' &middot; ' : '') + esc(x.device) + (x.this_phone ? ' <span class="pill gold">This phone</span>' : '') +
+          '<div class="sub">Signed in ' + fmtDateTime(x.signed_in) + ' &middot; last used ' + fmtDateTime(x.last_seen) + '</div></div>' +
+          (x.this_phone ? '' : '<button class="chip" style="min-height:44px" onclick="secRevoke(\'' + esc(x.session_id) + '\',\'' + esc(x.name + ' on ' + x.device) + '\')">Sign out</button>') + '</div>'; }).join('') + '</div>' +
+      '<button class="btn ghost" onclick="secOthers()">Sign out all my other phones</button>' +
+      '<h2 style="margin-left:4px">Recent new devices</h2><div class="list">' + (r.devices.length ? r.devices.map(function (d) {
+        return '<div class="row"><div>' + esc(d.name) + ' &middot; ' + esc(d.device) + '<div class="sub">First seen ' + fmtDateTime(d.first_seen) + '</div></div>' + (d.isNew ? '<span class="pill">New</span>' : '<span class="pill gold">First</span>') + '</div>'; }).join('') : '<div class="row"><div class="sub">None yet.</div></div>') + '</div>' +
+      '<div class="sub" style="padding:10px 4px">Lost a phone? Sign it out here at once. Never share your PIN, and keep a screen lock on every phone with the app.</div></main>');
+  }).catch(fail);
+}
+function pinChangeSheet() {
+  sheet('<h3 class="sheet-title">Change my PIN</h3><label>Current PIN</label><input id="pc-o" type="password" inputmode="numeric" maxlength="8">' +
+    '<label>New PIN (6 digits)</label><input id="pc-n" type="password" inputmode="numeric" maxlength="6"><label>New PIN again</label><input id="pc-n2" type="password" inputmode="numeric" maxlength="6">' +
+    '<div id="pc-err" class="field-err"></div><button class="btn" onclick="pinChangeSave()">Save</button><button class="btn plain" onclick="closeSheet()">Cancel</button>');
+}
+function pinChangeSave() {
+  if ($('pc-n').value !== $('pc-n2').value) { $('pc-err').textContent = 'The two new PINs are not the same.'; return; }
+  api('changePin', S.token, $('pc-o').value.trim(), $('pc-n').value.trim()).then(function () { closeSheet(); toast('PIN changed'); showSecurity(); })
+    .catch(function (e) { $('pc-err').textContent = e.message; });
+}
+function secRevoke(id, label) {
+  ask({ title: 'Sign out ' + label + '?', text: 'That phone will need the PIN to get back in.', ok: 'Sign out', danger: true }).then(function (ok) {
+    if (ok) api('revokeSession', S.token, id).then(function () { toast('Signed out'); showSecurity(); }).catch(fail);
+  });
+}
+function secOthers() {
+  ask({ title: 'Sign out your other phones?', text: 'Only this phone stays signed in.', ok: 'Sign them out', danger: true }).then(function (ok) {
+    if (ok) api('signOutOthers', S.token).then(function () { toast('Other phones signed out'); showSecurity(); }).catch(fail);
+  });
+}
+
 /* ---------- M-Pesa: ask the client to pay from their phone ---------- */
 function mpesaRequest() {
   var r = S.order, o = r.order;
@@ -3511,7 +3586,7 @@ if (canInstallHere() && !IN_GAS && 'serviceWorker' in navigator && (location.pro
   window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
   /* Always on the latest version: a few seconds after opening (and whenever the app comes back to the
      front), check the live page. If it is newer, save it and reload once, so nobody is left on an old build. */
-  var BUILD = 'Week 5.4 build';
+  var BUILD = 'Week 5.5 build';
   var checkUpdate = function () {
     if (!navigator.onLine || window.NH_PREVIEW) return;
     var url = location.pathname.replace(/[^\/]*$/, '') + '?u=' + Date.now();
@@ -3538,7 +3613,7 @@ if (canInstallHere() && !IN_GAS && 'serviceWorker' in navigator && (location.pro
   var saved = null; try { saved = JSON.parse(store.get('nh_user') || 'null'); } catch (x) {}
   if (saved) { S.user = saved; go('home'); }
   api('whoAmI', S.token).then(function (u) {
-    var changed = !saved || saved.role !== u.role || saved.user_id !== u.user_id;
+    var changed = !saved || saved.role !== u.role || saved.user_id !== u.user_id || (saved.pin_weak || '') !== (u.pin_weak || '');
     S.user = u; store.set('nh_user', JSON.stringify(u));
     if (changed) go('home');
     flushOutbox(); setTimeout(function () { warmOffline(); }, 300);
