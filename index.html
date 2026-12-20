@@ -2090,7 +2090,7 @@ function showMore() {
     (isStaff() ? '<div class="row tap" onclick="go(\'cashup\')"><div>Cash-up<div class="sub">End of day: count the Till and cash against what was recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'payouts\')"><div>Payouts<div class="sub">Pay tailors and suppliers: requested, approved by the other, paid, recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 6.0 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 6.1 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
 }
 
@@ -2968,7 +2968,7 @@ function deviceName() {
   return os + ' (' + (isInstalled() ? 'app' : br) + ')';
 }
 function pwToggle(id, btn) { var el = $(id); var show = el.type === 'password'; el.type = show ? 'text' : 'password'; if (btn) btn.textContent = show ? 'Hide' : 'Show'; }
-function pwRules() { return '<div class="sub" style="text-align:left;margin:8px 0 4px">At least 8 characters, mixing letters and numbers (for example <b>Gold7Thread</b>). Not your name, phone number or email, not easy words like &ldquo;password&rdquo; or &ldquo;nemaks&rdquo;, and not anyone else&rsquo;s. Your phone can save it, so you rarely type it.</div>'; }
+function pwRules() { return '<div class="sub" style="text-align:left;margin:8px 0 4px">At least 8 characters, mixing letters and numbers (for example <b>Gold7Thread</b>). Names are fine. Not your phone number, not easy words like &ldquo;password&rdquo; or &ldquo;nemaks&rdquo;, and not anyone else&rsquo;s. Your phone can save it, so you rarely type it.</div>'; }
 function showSetPin() {
   $('nav-slot').innerHTML = '';
   var first = (S.user && S.user.first_name) || '';
@@ -3591,7 +3591,7 @@ if (canInstallHere() && !IN_GAS && 'serviceWorker' in navigator && (location.pro
   window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
   /* Always on the latest version: a few seconds after opening (and whenever the app comes back to the
      front), check the live page. If it is newer, save it and reload once, so nobody is left on an old build. */
-  var BUILD = 'Week 6.0 build';
+  var BUILD = 'Week 6.1 build';
   var checkUpdate = function () {
     if (!navigator.onLine || window.NH_PREVIEW) return;
     var url = location.pathname.replace(/[^\/]*$/, '') + '?u=' + Date.now();
