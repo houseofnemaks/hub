@@ -666,7 +666,7 @@ function readThrough(fn, args) {
 }
 /* Speed: a screen opened before shows its saved copy at once, while the fresh answer loads. If anything
    changed, the screen quietly redraws (never while someone is typing or a panel is open). */
-var INSTANT = /^(listSessions|getDashboard|listBills|getPayRun|getFpa|getStock|listAssets|getBudget|getFinance|getStatements|getLedger|listJournals|getTax|getHome|getOrder|getClient|listOrders|listClients|getBoard|getProfit|getMonthPack|getFittings|listPayouts|getOrderOptions|getTemplates|listUnmatched)$/;
+var INSTANT = /^(getPlan|listSessions|getDashboard|listBills|getPayRun|getFpa|getStock|listAssets|getBudget|getFinance|getStatements|getLedger|listJournals|getTax|getHome|getOrder|getClient|listOrders|listClients|getBoard|getProfit|getMonthPack|getFittings|listPayouts|getOrderOptions|getTemplates|listUnmatched)$/;
 function instant(fn, args, key, net) {
   if (!INSTANT.test(fn)) return net;
   if (fn === 'getOrder' && OFF.fresh && OFF.fresh[args[1]]) { delete OFF.fresh[args[1]]; return net; }
@@ -1049,6 +1049,7 @@ function go(view, arg, back) {
   if (view === 'bills') return showBills();
   if (view === 'payrun') return showPayRun(arg);
   if (view === 'fpa') return showFpa(arg);
+  if (view === 'plan') return showPlan(arg);
   if (view === 'stock') return showStock();
   if (view === 'assets') return showAssets();
   if (view === 'security') return showSecurity();
@@ -2090,7 +2091,7 @@ function showMore() {
     (isStaff() ? '<div class="row tap" onclick="go(\'cashup\')"><div>Cash-up<div class="sub">End of day: count the Till and cash against what was recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'payouts\')"><div>Payouts<div class="sub">Pay tailors and suppliers: requested, approved by the other, paid, recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 6.1 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 6.2 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
 }
 
@@ -2570,7 +2571,7 @@ function finTaxSave() {
 
 /* ================= Week 5.1: bills, tailor pay, budget and forecast, stock, assets ================= */
 function finTabs2(active) {
-  var tabs = [['bills', 'Bills'], ['fpa', 'Budget & forecast'], ['payrun', 'Tailor pay'], ['stock', 'Fabric stock'], ['assets', 'Machines']];
+  var tabs = [['plan', 'Year plan & targets'], ['fpa', 'Budget & forecast'], ['bills', 'Bills'], ['payrun', 'Tailor pay'], ['stock', 'Fabric stock'], ['assets', 'Machines']];
   return '<div style="display:flex;gap:6px;overflow-x:auto;margin:-4px 0 12px;padding-bottom:2px">' + tabs.map(function (t) {
     return '<button class="chip" style="white-space:nowrap' + (t[0] === active ? ';background:var(--gold);color:#111' : '') + '" onclick="go(\'' + t[0] + '\',\'\',\'quiet\')">' + t[1] + '</button>'; }).join('') + '</div>';
 }
@@ -2651,6 +2652,60 @@ function payslip(i) {
     '\n\nEarned: KES ' + Math.round(t.earned).toLocaleString() + '\nPaid: KES ' + Math.round(t.paid_total).toLocaleString() + '\nOwed now: KES ' + Math.round(t.owed_now).toLocaleString() + '\n\nThank you for your work.';
   var phone = String(t.phone || '').replace(/\D/g, '');
   window.open('https://wa.me/' + phone + '?text=' + encodeURIComponent(txt), '_blank');
+}
+
+/* ================= Week 6.2: year plan and targets ================= */
+function showPlan(y) {
+  loading('plan:' + (y || ''));
+  api('getPlan', S.token, y || '').then(function (p) {
+    S.plan = p;
+    var M = p.months, T = p.totals;
+    var cur = todayIso().slice(0, 7), focus = M.filter(function (x) { return x.month === cur; })[0] || M[0];
+    if (!p.has_plan) {
+      app(finHead('Year plan & targets', '', 'plan') + navBar(p.year, "go('plan','" + (+p.year - 1) + "','quiet')", "go('plan','" + (+p.year + 1) + "','quiet')") +
+        '<div class="card"><div class="sub">No plan for ' + esc(p.year) + ' yet.</div></div></main>');
+      return;
+    }
+    var maxS = Math.max.apply(null, M.map(function (x) { return Math.max(x.sales, x.actual ? x.actual.sales : 0); }).concat([1]));
+    var chart = '<svg viewBox="0 0 330 130" style="width:100%;height:auto" role="img" aria-label="Sales plan by month"><line x1="0" y1="105" x2="330" y2="105" stroke="#2C2C2C"/>' +
+      M.map(function (x, i) {
+        var h1 = x.sales / maxS * 92, xx = i * 27.5 + 3;
+        var a = x.actual ? '<rect x="' + (xx + 12) + '" y="' + (105 - x.actual.sales / maxS * 92) + '" width="10" height="' + Math.max(x.actual.sales / maxS * 92, 1) + '" rx="2" fill="#F5F2EA"/>' : '';
+        return '<rect x="' + xx + '" y="' + (105 - h1) + '" width="' + (x.actual ? 11 : 21) + '" height="' + Math.max(h1, 1) + '" rx="2" fill="#CDA460"/>' + a +
+          '<text x="' + (xx + 11) + '" y="119" fill="#A39E93" font-size="9" text-anchor="middle">' + MONTHS[i].slice(0, 1) + '</text>'; }).join('') + '</svg>';
+    var tg = function (label, plan, act) { return '<div class="row"><div class="sub">' + label + '</div><div style="text-align:right"><b>' + plan + '</b>' + (act !== undefined && act !== null ? '<div class="sub">so far ' + act + '</div>' : '') + '</div></div>'; };
+    var f = focus, fa = f.actual;
+    app(finHead('Year plan & targets', '', 'plan') + navBar(p.year, "go('plan','" + (+p.year - 1) + "','quiet')", "go('plan','" + (+p.year + 1) + "','quiet')") +
+      '<div class="cards"><div class="card"><div class="sub">Orders target</div><div class="big" style="font-size:20px">' + T.orders + '</div>' + (T.act_orders ? '<div class="sub">so far ' + T.act_orders + '</div>' : '') + '</div>' +
+      '<div class="card"><div class="sub">Sales budget</div><div class="big" style="font-size:20px">' + kesShort(T.sales) + '</div>' + (T.act_sales ? '<div class="sub">so far ' + kesShort(T.act_sales) + '</div>' : '') + '</div>' +
+      '<div class="card"><div class="sub">Net profit budget</div><div class="big" style="font-size:20px">' + kesShort(T.net_profit) + '</div>' + (T.act_sales ? '<div class="sub">so far ' + kesShort(T.act_net) + '</div>' : '') + '</div>' +
+      '<div class="card"><div class="sub">Lowest cash</div><div class="big" style="font-size:20px">' + (p.lowest_cash ? kesShort(p.lowest_cash.cash) : '&ndash;') + '</div><div class="sub">' + (p.lowest_cash ? monthName(p.lowest_cash.month) + ' &middot; floor ' + kesShort(p.cash_floor) : '') + '</div></div></div>' +
+      '<h2 style="margin-left:4px">Targets for ' + monthName(f.month) + '</h2><div class="list">' +
+        tg('Orders taken', f.orders, fa ? fa.orders : null) +
+        tg('Sales collected', kesS(f.sales), fa ? kesS(fa.sales) : null) +
+        tg('Net profit', kesS(f.net_profit), fa ? kesS(fa.net_profit) : null) +
+        (f.gross_margin_pct ? tg('Gross margin', f.gross_margin_pct + '%') : '') +
+        (f.avg_order ? tg('Average order', kesS(f.avg_order)) : '') +
+        (f.deposits ? tg('Deposits collected', kesS(f.deposits)) : '') +
+        (f.days_to_collect ? tg('Days from ready to collected', 'at most ' + f.days_to_collect) : '') +
+        (f.on_time_pct ? tg('Ready on time', 'at least ' + f.on_time_pct + '%') : '') +
+        (f.rating ? tg('Client rating', 'at least ' + f.rating + ' of 5') : '') +
+        (f.cash_close !== null ? tg('Cash at month end (plan)', kesS(f.cash_close)) : '') + '</div>' +
+      '<h2 style="margin-left:4px">Sales by month</h2><div class="card">' + chart + '<div class="sub" style="text-align:center">Gold = budget' + (T.act_sales ? ', white = actual' : '') + '</div></div>' +
+      '<h2 style="margin-left:4px">Month by month</h2><div class="list">' + M.map(function (x) {
+        var a = x.actual;
+        return '<div class="row" style="cursor:pointer" onclick="go(\'fpa\',\'' + x.month + '\')"><div>' + monthName(x.month) +
+          '<div class="sub">' + x.orders + ' orders &middot; net ' + kesS(x.net_profit) + (x.cash_close !== null ? ' &middot; cash ' + kesShort(x.cash_close) : '') + '</div>' +
+          (a ? '<div class="sub" style="color:var(--gold)">actual ' + a.orders + ' orders &middot; ' + kesS(a.sales) + '</div>' : '') + '</div>' +
+          '<div style="text-align:right;white-space:nowrap">' + kesS(x.sales) + '<div class="sub">sales</div></div></div>'; }).join('') +
+        '<div class="row"><div><b>Year</b><div class="sub">' + T.orders + ' orders &middot; net ' + kesS(T.net_profit) + '</div></div><div style="white-space:nowrap"><b>' + kesS(T.sales) + '</b></div></div></div>' +
+      (T.low_sales ? '<h2 style="margin-left:4px">Scenarios</h2><div class="list">' +
+        '<div class="row"><div>Low<div class="sub">orders 25% down, slower payment &middot; ' + T.low_orders + ' orders</div></div><div style="text-align:right">' + kesShort(T.low_sales) + '<div class="sub">net ' + kesShort(T.low_net) + '</div></div></div>' +
+        '<div class="row"><div><b>Base (the budget)</b><div class="sub">' + T.orders + ' orders</div></div><div style="text-align:right"><b>' + kesShort(T.sales) + '</b><div class="sub">net ' + kesShort(T.net_profit) + '</div></div></div>' +
+        '<div class="row"><div>High<div class="sub">orders 20% up &middot; ' + T.high_orders + ' orders</div></div><div style="text-align:right">' + kesShort(T.high_sales) + '<div class="sub">net ' + kesShort(T.high_net) + '</div></div></div></div>' : '') +
+      (p.notes ? '<div class="card" style="margin-top:12px"><div class="sub">' + esc(p.notes.stretch) + '</div><div class="sub" style="margin-top:6px">' + esc(p.notes.assumptions) + '</div></div>' : '') +
+      '<div class="sub" style="padding:8px 4px">Tap a month to see budget against actual for that month.</div></main>');
+  }).catch(fail);
 }
 
 function showFpa(m) {
@@ -2872,6 +2927,7 @@ function showFinance(m) {
     var canClose = d.can_edit && d.close.open_from.slice(0, 7) === d.month && d.month < todayIso().slice(0, 7);
     var levelWord = { 3: 'Urgent', 2: 'Soon', 1: 'When you can' };
     app('<main><h2 style="margin-left:4px">Finance</h2>' + finTabs('finance', d.month) + finTabs2('') +
+      '<button class="btn ghost" style="margin:0 0 12px" onclick="go(\'plan\')">Open the year plan, budget and sales targets</button>' +
       navBar(monthName(d.month) + (closedThis ? ' &middot; closed' : ''), "go('finance','" + shiftMonth(d.month, -1) + "','quiet')", "go('finance','" + shiftMonth(d.month, 1) + "','quiet')") +
       (age > 60 || OFF.savedView ? '<div class="sub" style="padding:0 4px 8px">Saved figures from ' + fmtDateTime(d.generated_at) + '. They refresh when there is signal.</div>' : '') +
       '<h2 style="margin-left:4px">Needs attention</h2>' + (d.alerts.length ? '<div class="list">' + d.alerts.map(function (a, i) {
@@ -3591,7 +3647,7 @@ if (canInstallHere() && !IN_GAS && 'serviceWorker' in navigator && (location.pro
   window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
   /* Always on the latest version: a few seconds after opening (and whenever the app comes back to the
      front), check the live page. If it is newer, save it and reload once, so nobody is left on an old build. */
-  var BUILD = 'Week 6.1 build';
+  var BUILD = 'Week 6.2 build';
   var checkUpdate = function () {
     if (!navigator.onLine || window.NH_PREVIEW) return;
     var url = location.pathname.replace(/[^\/]*$/, '') + '?u=' + Date.now();
