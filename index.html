@@ -577,6 +577,7 @@ function fastWrite(fn, args, op) {
 var QUEUE_OK = { saveClient: 1, saveMeasurementSet: 1, createOrder: 1, recordPayment: 1, setStage: 1, updateOrder: 1,
   logMessageSent: 1, logBirthdaySent: 1, setEtims: 1, applyLateFee: 1, waiveLateFee: 1, uploadPhoto: 1 };
 var ONLINE_ONLY_MSG = {
+  queueTrialMessages: 'Preparing the trial needs the internet.',
   markMsgSent: 'Logging the message needs the internet.', skipMsg: 'Skipping needs the internet.',
   setOrderReminders: 'Pausing reminders needs the internet.', setClientReminders: 'Changing reminders needs the internet.', saveMsgSettings: 'Saving settings needs the internet.', sendTestMessage: 'Sending a test needs the internet.',
   login: 'Signing in needs the internet the first time on a phone.',
@@ -2170,6 +2171,7 @@ function showMessages() {
       (d.can_edit && !d.tap ? '<h2 style="margin-left:4px">Send a test to my phone</h2><div class="list"><div class="row"><select id="mt-tpl" style="margin:0;flex:1">' +
         d.templates.map(function (t) { return '<option value="' + t.key + '">' + esc(t.label) + '</option>'; }).join('') + '</select>' +
         '<button class="chip on" onclick="sendTestMsg()" style="margin-left:8px">Send</button></div></div>' : '') +
+      (d.can_edit && d.tap ? '<button class="btn ghost" style="margin-top:12px" onclick="queueTrial()">Trial: every message to Nelly, marked [TEST]</button>' : '') +
       '<h2 style="margin-left:4px">Settings</h2><div class="list" id="msg-set">' + d.settings.map(setRow).join('') + '</div>' +
       (d.can_edit ? '<button class="btn" onclick="saveMsgSet()">Save settings</button>' : '<div class="sub" style="padding:6px 4px">Only Arthur changes these.</div>') +
       '<h2 style="margin-left:4px">The messages</h2><div class="list">' + d.templates.map(function (t) {
@@ -2182,6 +2184,9 @@ var MSG_SET_LABEL = { msg_whatsapp_on: 'WhatsApp', msg_sms_on: 'SMS', msg_sms_al
   msg_wa_cost_kes: 'WhatsApp cost (KES)', msg_test_numbers: 'Test numbers', msg_due_soon_days: 'Due-soon reminder (days before)', msg_deposit_max: 'Most deposit reminders',
   msg_sms_sender: 'SMS sender ID', msg_wa_lang: 'Template language' };
 
+function queueTrial() {
+  call('queueTrialMessages', S.token).then(function () { toast('9 trial messages are ready to send to Nelly'); showMessages(); }).catch(onlineOnly('queueTrialMessages'));
+}
 function tapSent(id) {
   var el = $('ts-' + id); if (el) el.style.display = 'none';
   call('markMsgSent', S.token, id).then(function () { forgetScreens('home'); toast('Logged as sent'); }).catch(function (e) { if (el) el.style.display = ''; onlineOnly('markMsgSent')(e); });
@@ -2223,7 +2228,7 @@ function showMore() {
     (isStaff() ? '<div class="row tap" onclick="go(\'cashup\')"><div>Cash-up<div class="sub">End of day: count the Till and cash against what was recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'payouts\')"><div>Payouts<div class="sub">Pay tailors and suppliers: requested, approved by the other, paid, recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 7.1 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 7.2 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
 }
 
@@ -3779,7 +3784,7 @@ if (canInstallHere() && !IN_GAS && 'serviceWorker' in navigator && (location.pro
   window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
   /* Always on the latest version: a few seconds after opening (and whenever the app comes back to the
      front), check the live page. If it is newer, save it and reload once, so nobody is left on an old build. */
-  var BUILD = 'Week 7.1 build';
+  var BUILD = 'Week 7.2 build';
   var checkUpdate = function () {
     if (!navigator.onLine || window.NH_PREVIEW) return;
     var url = location.pathname.replace(/[^\/]*$/, '') + '?u=' + Date.now();
