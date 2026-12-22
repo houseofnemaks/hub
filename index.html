@@ -577,6 +577,7 @@ function fastWrite(fn, args, op) {
 var QUEUE_OK = { saveClient: 1, saveMeasurementSet: 1, createOrder: 1, recordPayment: 1, setStage: 1, updateOrder: 1,
   logMessageSent: 1, logBirthdaySent: 1, setEtims: 1, applyLateFee: 1, waiveLateFee: 1, uploadPhoto: 1 };
 var ONLINE_ONLY_MSG = {
+  setOrderReminders: 'Pausing reminders needs the internet.', setClientReminders: 'Changing reminders needs the internet.', saveMsgSettings: 'Saving settings needs the internet.', sendTestMessage: 'Sending a test needs the internet.',
   login: 'Signing in needs the internet the first time on a phone.',
   draftMessage: 'WhatsApp messages need the internet. Your change is saved; send the message when you\u2019re connected.',
   draftBirthday: 'Birthday wishes need the internet.',
@@ -666,7 +667,7 @@ function readThrough(fn, args) {
 }
 /* Speed: a screen opened before shows its saved copy at once, while the fresh answer loads. If anything
    changed, the screen quietly redraws (never while someone is typing or a panel is open). */
-var INSTANT = /^(getPlan|listSessions|getDashboard|listBills|getPayRun|getFpa|getStock|listAssets|getBudget|getFinance|getStatements|getLedger|listJournals|getTax|getHome|getOrder|getClient|listOrders|listClients|getBoard|getProfit|getMonthPack|getFittings|listPayouts|getOrderOptions|getTemplates|listUnmatched)$/;
+var INSTANT = /^(getMessagesDash|getPlan|listSessions|getDashboard|listBills|getPayRun|getFpa|getStock|listAssets|getBudget|getFinance|getStatements|getLedger|listJournals|getTax|getHome|getOrder|getClient|listOrders|listClients|getBoard|getProfit|getMonthPack|getFittings|listPayouts|getOrderOptions|getTemplates|listUnmatched)$/;
 function instant(fn, args, key, net) {
   if (!INSTANT.test(fn)) return net;
   if (fn === 'getOrder' && OFF.fresh && OFF.fresh[args[1]]) { delete OFF.fresh[args[1]]; return net; }
@@ -1053,6 +1054,7 @@ function go(view, arg, back) {
   if (view === 'stock') return showStock();
   if (view === 'assets') return showAssets();
   if (view === 'security') return showSecurity();
+  if (view === 'messages') return showMessages();
 }
 
 function goBack() {
@@ -1216,7 +1218,7 @@ function showHome() {
     S.todo = h.todo;
     var todo = h.todo.map(function (t, i) {
       var pill = t.kind === 'birthday' ? '<span class="pill gold">🎂 Today</span>' : t.kind === 'message' ? '<span class="pill gold">WhatsApp</span>' : t.kind === 'measure' ? '<span class="pill gold">Measure</span>' :
-        t.kind === 'unmatched' ? '<span class="pill red">Match</span>' : t.kind === 'cashup' ? '<span class="pill gold">Cash-up</span>' : t.kind === 'security' ? '<span class="pill red">Check</span>' : t.kind === 'fittings' ? '<span class="pill gold">Fittings</span>' : t.urgent ? '<span class="pill red">' + (/^Late:/.test(t.title) ? 'Late' : 'Late fee') + '</span>' : '<span class="pill">Open</span>';
+        t.kind === 'unmatched' ? '<span class="pill red">Match</span>' : t.kind === 'cashup' ? '<span class="pill gold">Cash-up</span>' : t.kind === 'security' ? '<span class="pill red">Check</span>' : t.kind === 'messages' ? '<span class="pill red">Messages</span>' : t.kind === 'fittings' ? '<span class="pill gold">Fittings</span>' : t.urgent ? '<span class="pill red">' + (/^Late:/.test(t.title) ? 'Late' : 'Late fee') + '</span>' : '<span class="pill">Open</span>';
       return '<div class="row tap" onclick="doTodo(' + i + ')"><div>' + esc(t.title) +
         '<div class="sub">' + esc(t.who) + (t.order_no ? ' &middot; ' + esc(t.order_no) : '') + '</div></div>' + pill + '</div>';
     }).join('');
@@ -1308,6 +1310,7 @@ function doTodo(i) {
   if (t.kind === 'payouts') return go('payouts');
   if (t.kind === 'cashup') return go('cashup', t.day);
   if (t.kind === 'security') return go('security');
+  if (t.kind === 'messages') return go('messages');
   if (t.kind === 'fittings') return go('fittings');
   if (t.kind === 'birthday') return openBirthday(t.client_id);
   if (t.kind === 'unmatched') { (S.stack = S.stack || []).push({ view: S.view, arg: S.arg }); S.view = 'unmatched'; S.arg = null; S.anim = 'push'; renderNav(); return showAssign(t.payment_id); }
@@ -1373,6 +1376,8 @@ function showClient(id) {
       '<div class="row"><div class="sub">Pays from</div><div style="text-align:right">' + esc(String(c.mpesa_numbers || '').split(', ').map(phoneLocal).join(', ')) + '</div></div>' +
       '<div class="row"><div class="sub">Consent</div><div>' + (c.consent_at ? 'Given ' + fmtDate(c.consent_at) : '<span style="color:var(--danger)">Not recorded</span>') + '</div></div>' +
       '<div class="row"><div class="sub">Photo consent</div><div>' + esc(c.photo_consent) + '</div></div>' +
+      '<div class="row"><div>Payment reminders<div class="sub">' + (c.reminders_opt_out === 'Yes' ? 'Off at the client\u2019s request. Receipts still go' : 'On: WhatsApp and SMS reminders and receipts') + '</div></div>' +
+        '<button class="chip' + (c.reminders_opt_out === 'Yes' ? '' : ' on') + '" onclick="toggleClientReminders(\'' + esc(c.client_id) + '\',' + (c.reminders_opt_out === 'Yes' ? 'false' : 'true') + ')">' + (c.reminders_opt_out === 'Yes' ? 'Turn on' : 'Turn off') + '</button></div>' +
       (c.notes ? '<div class="row"><div class="sub">Notes</div><div style="text-align:right">' + esc(c.notes) + '</div></div>' : '') +
       '</div>' +
       '<h2 style="margin-left:4px">Orders</h2>' + (r.orders && r.orders.length ? '<div class="list">' + r.orders.map(orderRow).join('') + '</div>' : '<div class="sub" style="padding:0 4px">No orders yet.</div>') +
@@ -1705,6 +1710,7 @@ function showOrder(no, offerQuote) {
       '<div class="row"><div class="sub">Fabric from</div><div>' + esc(o.fabric_from) + '</div></div>' +
       (o.description ? '<div class="row"><div class="sub">Description</div><div style="text-align:right">' + esc(o.description) + '</div></div>' : '') +
       '</div>' +
+      remindersStrip(r) +
       (closed ? '' :
         '<label>Tailor</label><select id="od-tailor" onchange="patchOrder({tailor_id:this.value})"><option value="">Not assigned</option>' +
         opts.tailors.map(function (t) { return '<option value="' + esc(t.tailor_id) + '"' + (r.tailor && r.tailor.tailor_id === t.tailor_id ? ' selected' : '') + '>' + esc(t.name) + '</option>'; }).join('') + '</select>' +
@@ -2077,6 +2083,110 @@ function jobNext(i) {
 }
 
 /* ---------- more ---------- */
+/* ================= Week 7.0: automatic payment reminders and receipts ================= */
+var MSG_STATUS = { sent: ['Sent', 'gold'], delivered: ['Delivered', 'gold'], read: ['Read', 'gold'], queued: ['Waiting', ''], retry: ['Trying again', ''], standby: ['Backup SMS', ''] };
+function msgPill(s) {
+  var k = MSG_STATUS[s];
+  if (k) return '<span class="pill ' + k[1] + '">' + k[0] + '</span>';
+  if (/^failed/.test(s)) return '<span class="pill red">Failed</span>';
+  if (/^held: test/.test(s)) return '<span class="pill">Test: held</span>';
+  if (/^held/.test(s)) return '<span class="pill">' + esc(s.replace('held: ', 'Held: ')) + '</span>';
+  if (/^stopped/.test(s)) return '<span class="pill">' + esc(s.replace('stopped: ', 'Stopped: ')) + '</span>';
+  return '<span class="pill">' + esc(s) + '</span>';
+}
+function chIcon(ch) { return ch === 'whatsapp' ? 'WhatsApp' : 'SMS'; }
+
+function remindersStrip(r) {
+  var m = r.reminders; if (!m || S.user.role === 'TAILOR') return '';
+  var o = r.order, owed = o.balance > 0 && o.stage !== 'Cancelled';
+  var head = m.opted_out ? 'Client asked for no reminders (receipts still go)' : m.no_number ? 'No phone number for reminders' :
+    m.paused ? 'Paused for this order' : !owed ? 'Nothing owed: no reminders' :
+    m.next ? 'Next: ' + esc(m.next.label) + ', ' + (m.next.date === todayIso() ? 'today' : fmtDate(m.next.date)) : 'Nothing due in the next two weeks';
+  return '<h2 style="margin-left:4px">Reminders' + (m.mode !== 'Live' ? ' <span class="pill">Test mode</span>' : '') + '</h2><div class="list">' +
+    '<div class="row"><div>' + head + '<div class="sub">WhatsApp and SMS, from House of Nemak\u2019s</div></div>' +
+    (r.can_pause_reminders && owed ? '<button class="chip' + (m.paused ? '' : ' on') + '" onclick="toggleOrderReminders(' + (m.paused ? 'false' : 'true') + ')">' + (m.paused ? 'Resume' : 'Pause') + '</button>' : '') + '</div>' +
+    (m.sent.length ? m.sent.map(function (x) {
+      return '<div class="row"><div>' + esc(x.label) + '<div class="sub">' + chIcon(x.channel) + ' &middot; ' + fmtDate(x.at) + (x.error && /^failed/.test(x.status) ? ' &middot; ' + esc(x.error) : '') + '</div></div>' + msgPill(x.status) + '</div>';
+    }).join('') : '<div class="row"><div class="sub">No automatic messages yet</div></div>') + '</div>';
+}
+
+function toggleOrderReminders(pause) {
+  var no = S.order.order.order_no;
+  call('setOrderReminders', S.token, no, pause).then(function (m) {
+    S.order.reminders = m; toast(pause ? 'Reminders paused for ' + no : 'Reminders resumed for ' + no);
+    showOrder(no);
+  }).catch(onlineOnly('setOrderReminders'));
+}
+
+function toggleClientReminders(id, off) {
+  call('setClientReminders', S.token, id, off).then(function () {
+    toast(off ? 'Reminders off for this client. Receipts still go.' : 'Reminders on for this client.');
+    showClient(id);
+  }).catch(onlineOnly('setClientReminders'));
+}
+
+function showMessages() {
+  loading('messages');
+  api('getMessagesDash', S.token).then(function (d) {
+    S.msg = d;
+    var mo = d.month, capPct = mo.cap ? Math.min(100, Math.round(mo.spent / mo.cap * 100)) : 0;
+    var conn = function (on, label, extra) { return '<div class="row"><div>' + label + '<div class="sub">' + (on ? (extra || 'Connected') : 'Not connected yet (Sheet menu, Arthur)') + '</div></div>' + (on ? '<span class="pill gold">On</span>' : '<span class="pill">Off</span>') + '</div>'; };
+    var row = function (x) {
+      return '<div class="row' + (x.order_no ? ' tap" onclick="go(\'order\',\'' + esc(x.order_no) + '\')' : '') + '"><div>' + esc(x.label) + ' &middot; ' + esc(x.client) +
+        '<div class="sub">' + esc(x.order_no) + ' &middot; ' + chIcon(x.channel) + ' &middot; ' + fmtDateTime(x.at) + (x.cost ? ' &middot; KES ' + x.cost.toFixed(2) : '') + (x.error && /^(failed|retry)/.test(x.status) ? '<br>' + esc(x.error) : '') + '</div></div>' + msgPill(x.status) + '</div>';
+    };
+    var setRow = function (s) {
+      var yn = /_on$|_always$|sunday/.test(s.key);
+      var inp = !d.can_edit ? '<div>' + esc(s.value) + '</div>' : yn
+        ? '<select data-k="' + s.key + '"><option' + (s.value === 'Yes' ? ' selected' : '') + '>Yes</option><option' + (s.value !== 'Yes' ? ' selected' : '') + '>No</option></select>'
+        : '<input data-k="' + s.key + '" value="' + esc(s.value) + '" style="max-width:150px;margin:0" ' + (/cost|cap|days|max|quiet/.test(s.key) ? 'inputmode="decimal"' : '') + '>';
+      return '<div class="row"><div style="flex:1">' + esc(MSG_SET_LABEL[s.key] || s.key) + '<div class="sub">' + esc(s.note) + '</div></div>' + inp + '</div>';
+    };
+    app('<main><header style="padding:18px 4px 8px"><div style="flex:1"><h1>Messages</h1><div class="sub">Payment reminders and receipts, sent for us on WhatsApp and SMS</div></div>' +
+      (d.mode === 'Live' ? '<span class="pill gold">Live</span>' : '<span class="pill">Test mode</span>') + '</header>' +
+      (d.mode !== 'Live' ? '<div class="card"><div class="sub">Test mode: only Arthur and Nelly receive messages, marked [TEST]. Client messages are shown below as \u201cTest: held\u201d so you can see what would go. Arthur switches to Live from the Sheet menu.</div></div>' : '') +
+      (d.quiet_now ? '<div class="sub" style="padding:4px">Quiet now (' + esc(d.quiet_now) + '): reminders wait until ' + esc((d.settings.find(function (s) { return s.key === 'msg_quiet_start'; }) || {}).value || '8') + ':00.</div>' : '') +
+      '<div class="cards"><div class="card"><div class="sub">This month</div><div class="big" style="font-size:20px">KES ' + mo.spent.toFixed(0) + '</div><div class="sub">of KES ' + mo.cap + ' cap</div>' +
+        '<div style="height:6px;border-radius:3px;background:#2C2C2C;margin-top:8px"><div style="height:6px;border-radius:3px;width:' + capPct + '%;background:' + (capPct >= 90 ? 'var(--danger)' : 'var(--gold)') + '"></div></div></div>' +
+      '<div class="card"><div class="sub">Sent this month</div><div class="big" style="font-size:20px">' + mo.sent + '</div><div class="sub">' + (mo.delivery_pct === null ? 'No reports yet' : mo.delivery_pct + '% delivered') + '</div></div></div>' +
+      '<h2 style="margin-left:4px">Due today</h2>' + (d.next.length ? '<div class="list">' + d.next.map(function (x) {
+        return '<div class="row tap" onclick="go(\'order\',\'' + esc(x.order_no) + '\')"><div>' + esc(x.label) + '<div class="sub">' + esc(x.client) + ' &middot; ' + esc(x.order_no) + '</div></div><span class="pill">Next run</span></div>'; }).join('') + '</div>'
+        : '<div class="sub" style="padding:0 4px">Nothing more due today.</div>') +
+      (d.failed.length ? '<h2 style="margin-left:4px">Could not send (last 7 days)</h2><div class="list">' + d.failed.map(row).join('') + '</div>' : '') +
+      '<h2 style="margin-left:4px">Today</h2>' + (d.today.length ? '<div class="list">' + d.today.map(row).join('') + '</div>' : '<div class="sub" style="padding:0 4px">No messages yet today.</div>') +
+      '<h2 style="margin-left:4px">Connections</h2><div class="list">' + conn(d.connected.whatsapp, 'WhatsApp (Meta)') + conn(d.connected.sms, 'SMS (Africa\u2019s Talking)', d.connected.sms_sandbox ? 'Sandbox: test only' : 'Connected') + '</div>' +
+      (d.can_edit ? '<h2 style="margin-left:4px">Send a test to my phone</h2><div class="list"><div class="row"><select id="mt-tpl" style="margin:0;flex:1">' +
+        d.templates.map(function (t) { return '<option value="' + t.key + '">' + esc(t.label) + '</option>'; }).join('') + '</select>' +
+        '<button class="chip on" onclick="sendTestMsg()" style="margin-left:8px">Send</button></div></div>' : '') +
+      '<h2 style="margin-left:4px">Settings</h2><div class="list" id="msg-set">' + d.settings.map(setRow).join('') + '</div>' +
+      (d.can_edit ? '<button class="btn" onclick="saveMsgSet()">Save settings</button>' : '<div class="sub" style="padding:6px 4px">Only Arthur changes these.</div>') +
+      '<h2 style="margin-left:4px">The messages</h2><div class="list">' + d.templates.map(function (t) {
+        return '<div class="row"><div>' + esc(t.label) + '<div class="sub" style="white-space:normal">' + esc(t.text) + '</div><div class="sub">WhatsApp template: ' + esc(t.wa) + '</div></div></div>'; }).join('') + '</div>' +
+      '</main>');
+  }).catch(fail);
+}
+var MSG_SET_LABEL = { msg_whatsapp_on: 'WhatsApp', msg_sms_on: 'SMS', msg_sms_always: 'SMS as well as WhatsApp', msg_quiet_start: 'Start sending at (hour)',
+  msg_quiet_end: 'Stop sending at (hour)', msg_sunday_reminders: 'Reminders on Sundays', msg_monthly_cap_kes: 'Monthly cap (KES)', msg_sms_cost_kes: 'SMS cost (KES)',
+  msg_wa_cost_kes: 'WhatsApp cost (KES)', msg_test_numbers: 'Test numbers', msg_due_soon_days: 'Due-soon reminder (days before)', msg_deposit_max: 'Most deposit reminders',
+  msg_sms_sender: 'SMS sender ID', msg_wa_lang: 'Template language' };
+
+function saveMsgSet() {
+  var v = {};
+  Array.prototype.forEach.call(document.querySelectorAll('#msg-set [data-k]'), function (el) { v[el.getAttribute('data-k')] = el.value; });
+  call('saveMsgSettings', S.token, v).then(function () { toast('Settings saved'); showMessages(); }).catch(onlineOnly('saveMsgSettings'));
+}
+
+function sendTestMsg() {
+  var k = $('mt-tpl').value;
+  toast('Sending\u2026');
+  call('sendTestMessage', S.token, k).then(function (r) {
+    var bits = [];
+    if (r.whatsapp) bits.push('WhatsApp: ' + (r.whatsapp.ok ? 'sent' : r.whatsapp.error));
+    if (r.sms) bits.push('SMS: ' + (r.sms.ok ? 'sent' : r.sms.error));
+    toast(bits.join(' \u00b7 ') || 'Both channels are switched off', !(r.whatsapp && r.whatsapp.ok) && !(r.sms && r.sms.ok));
+  }).catch(onlineOnly('sendTestMessage'));
+}
+
 function showMore() {
   app('<main><h2 style="margin-left:4px">More</h2><div class="list">' +
     '<div class="row"><div>Signed in as<div class="sub">' + esc(S.user.name) + ' &middot; ' + esc(S.user.role === 'CHAIR' ? 'Chairperson' : S.user.role) + '</div></div></div>' +
@@ -2088,10 +2198,11 @@ function showMore() {
     (isStaff() ? '<div class="row tap" onclick="go(\'pack\')"><div>Monthly report<div class="sub">One page: sales, profit, who owes us, promises kept. Share or print</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'profit\')"><div>Profit<div class="sub">What each order made after the tailor, fabric and adjustments</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'fittings\')"><div>Fitting calendar<div class="sub">Who is coming in this week, with one-tap reminders</div></div><span class="pill gold">Open</span></div>' : '') +
+    (isStaff() ? '<div class="row tap" onclick="go(\'messages\')"><div>Messages<div class="sub">Automatic payment reminders and receipts on WhatsApp and SMS</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'cashup\')"><div>Cash-up<div class="sub">End of day: count the Till and cash against what was recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'payouts\')"><div>Payouts<div class="sub">Pay tailors and suppliers: requested, approved by the other, paid, recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 6.5 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 7.0 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
 }
 
@@ -3647,7 +3758,7 @@ if (canInstallHere() && !IN_GAS && 'serviceWorker' in navigator && (location.pro
   window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
   /* Always on the latest version: a few seconds after opening (and whenever the app comes back to the
      front), check the live page. If it is newer, save it and reload once, so nobody is left on an old build. */
-  var BUILD = 'Week 6.5 build';
+  var BUILD = 'Week 7.0 build';
   var checkUpdate = function () {
     if (!navigator.onLine || window.NH_PREVIEW) return;
     var url = location.pathname.replace(/[^\/]*$/, '') + '?u=' + Date.now();
