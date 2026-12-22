@@ -2091,7 +2091,7 @@ function showMore() {
     (isStaff() ? '<div class="row tap" onclick="go(\'cashup\')"><div>Cash-up<div class="sub">End of day: count the Till and cash against what was recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'payouts\')"><div>Payouts<div class="sub">Pay tailors and suppliers: requested, approved by the other, paid, recorded</div></div><span class="pill gold">Open</span></div>' : '') +
     (isStaff() ? '<div class="row tap" onclick="go(\'unmatched\')"><div>Unmatched payments<div class="sub">Money received but not yet linked to an order</div></div><span class="pill">Open</span></div>' : '') +
-    '<div class="row"><div>Version<div class="sub">Week 6.3 build</div></div></div>' +
+    '<div class="row"><div>Version<div class="sub">Week 6.4 build</div></div></div>' +
     '</div><button class="btn ghost" onclick="signOut()">Sign out</button></main>');
 }
 
@@ -3647,7 +3647,7 @@ if (canInstallHere() && !IN_GAS && 'serviceWorker' in navigator && (location.pro
   window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
   /* Always on the latest version: a few seconds after opening (and whenever the app comes back to the
      front), check the live page. If it is newer, save it and reload once, so nobody is left on an old build. */
-  var BUILD = 'Week 6.3 build';
+  var BUILD = 'Week 6.4 build';
   var checkUpdate = function () {
     if (!navigator.onLine || window.NH_PREVIEW) return;
     var url = location.pathname.replace(/[^\/]*$/, '') + '?u=' + Date.now();
